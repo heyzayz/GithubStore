@@ -106,13 +106,44 @@ void main() {
       expect(hit, isNull);
     });
 
-    test('严格整名匹配：片段不会匹配到更长的文件名', () {
+    test('支持正则：.*zip 命中 zip 附件', () {
+      final reims = [
+        'reims-go-v0.3.2-alpha.2-windows-amd64.exe',
+        'reims-go-v0.3.2-alpha.2-windows-amd64.zip',
+        'SHA256SUMS.txt',
+      ];
+      expect(
+        matchAssetName(
+          assetNames: reims,
+          pattern: '.*zip',
+          version: 'v0.3.2-alpha.2',
+        ),
+        'reims-go-v0.3.2-alpha.2-windows-amd64.zip',
+      );
+      expect(
+        matchAssetName(
+          assetNames: reims,
+          pattern: r'^reims-go-.*windows-amd64\.zip$',
+          version: 'v0.3.2-alpha.2',
+        ),
+        'reims-go-v0.3.2-alpha.2-windows-amd64.zip',
+      );
+    });
+
+    test('非法正则不会抛异常，按普通文件名处理返回 null', () {
+      expect(
+        matchAssetName(assetNames: assets, pattern: '[invalid', version: '2.1.0'),
+        isNull,
+      );
+    });
+
+    test('非完整文件名按正则包含匹配（如片段 x64-setup）', () {
       final hit = matchAssetName(
         assetNames: assets,
         pattern: 'x64-setup',
         version: '2.1.0',
       );
-      expect(hit, isNull);
+      expect(hit, 'Clash.Nyanpasu_2.1.0_x64-setup.exe');
     });
 
     test('严格整名匹配：模板文件不存在时返回 null（不会回退选 similar 包）', () {

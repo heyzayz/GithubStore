@@ -131,8 +131,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
             children: [
               const Text(
                 '支持仓库链接、releases 页面或固定 Tag 链接；'
-                '严格按文件名模板整名匹配，模板留空时自动按 Windows 资源匹配；'
-                '匹配不上时不会自动选中，点击下方列表中的文件名会把完整文件名填入模板。',
+                '匹配不上时不会自动选中，点击下方列表中的文件名会填入模板。',
                 style: TextStyle(color: Color(0xFF6B7280), fontSize: 13),
               ),
               const SizedBox(height: 16),
@@ -201,12 +200,14 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
                 ),
               ],
               const SizedBox(height: 16),
+              _patternHelp(),
+              const SizedBox(height: 8),
               TextField(
                 controller: _patternCtrl,
                 focusNode: _patternFocus,
                 decoration: const InputDecoration(
                   labelText: '文件名匹配模板（可选）',
-                  hintText: 'App-{version}-windows-x64.exe 或完整文件名',
+                  hintText: '完整文件名 / App-{version}-x64.exe / 正则 .*zip',
                 ),
                 onSubmitted: (_) {
                   _debounce?.cancel();
@@ -243,6 +244,73 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
           child: Text(_isEdit ? '保存并查询' : '添加并查询'),
         ),
       ],
+    );
+  }
+
+  /// 文件名匹配模板上方的语法提示：{version} 变量含义与支持的匹配方式。
+  Widget _patternHelp() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: AppTheme.bgStart,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '文件名匹配模板支持以下写法：',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          _patternRule(
+            '{version}',
+            '变量，替换为当前 Release 的 Tag 版本号（去掉前导 v），'
+                '如 Tag v0.3.2-alpha.2 → 0.3.2-alpha.2；示例：reims-go-v{version}-windows-amd64.zip',
+          ),
+          _patternRule(
+            '完整文件名',
+            '整名精确匹配（忽略大小写），如 App-1.2.3-windows-x64.exe',
+          ),
+          _patternRule(
+            '正则表达式',
+            r'按正则匹配（忽略大小写，包含即命中），如 .*zip、^reims-go-.*\.zip$',
+          ),
+          _patternRule(
+            '留空',
+            '自动按 Windows 安装包匹配（exe 优先，其次 zip/msi）',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _patternRule(String name, String desc) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Text.rich(
+        TextSpan(
+          style: const TextStyle(
+            fontSize: 11.5,
+            height: 1.35,
+            color: AppTheme.textSecondary,
+          ),
+          children: [
+            TextSpan(
+              text: '$name：',
+              style: const TextStyle(
+                color: AppTheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            TextSpan(text: desc),
+          ],
+        ),
+      ),
     );
   }
 

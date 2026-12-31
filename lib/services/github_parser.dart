@@ -83,15 +83,16 @@ String? _archHint(String pattern) {
   return null;
 }
 
-/// 在候选附件名中按模板 / 全名匹配最佳附件名。
+/// 在候选附件名中按模板 / 全名 / 正则匹配最佳附件名。
 ///
 /// 匹配规则：
 /// 1. 模板为空：回退到平台关键词过滤，并按架构提示优先选 x64 安装包；
-/// 2. 模板含 `{version}`：把占位符替换为实际版本后，整名精确匹配（容忍版本前导 v）；
-/// 3. 模板为完整文件名：整名精确匹配（忽略大小写）。
+/// 2. 模板含 `{version}`：把占位符替换为实际版本（Tag 去掉前导 v）后，整名精确匹配；
+/// 3. 否则先按完整文件名整名精确匹配（忽略大小写）；
+/// 4. 再按正则匹配（忽略大小写，包含即命中，如 `.*zip`、`^App-.*\\.exe$`）；
+///    非法正则按普通文件名处理。
 ///
-/// 严格匹配：模板已填写但 Release 里没有同名附件时返回 null，
-/// 不做「包含片段」或「换一个包」的兜底，避免下错文件。
+/// 都匹配不上时返回 null，不自动兜底挑别的包。
 String? matchAssetName({
   required List<String> assetNames,
   required String pattern,
@@ -105,14 +106,32 @@ String? matchAssetName({
     return _fallbackWindowsAsset(assetNames, pattern);
   }
 
-  final regex = _buildPatternRegex(trimmed, version);
-  if (regex != null) {
+  if (trimmed.contains('{version}')) {
+    final regex = _buildPatternRegex(trimmed, version);
+    if (regex != null) {
+      for (final name in assetNames) {
+        if (regex.hasMatch(name)) return name;
+      }
+    }
+    return null;
+  }
+
+  // 完整文件名精确匹配（忽略大小写）。
+  final lower = trimmed.toLowerCase();
+  for (final name in assetNames) {
+    if (name.toLowerCase() == lower) return name;
+  }
+
+  // 正则匹配（如 .*zip、^App-.*\.exe$），包含即命中，不区分大小写。
+  try {
+    final regex = RegExp(trimmed, caseSensitive: false);
     for (final name in assetNames) {
       if (regex.hasMatch(name)) return name;
     }
+  } on FormatException {
+    // 非法正则：按普通文件名处理，上面精确匹配已失败，返回 null。
   }
 
-  // 模板已填写但匹配不上：不自动选中任何附件。
   return null;
 }
 
