@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/download_task.dart';
 import '../models/subscription.dart';
+import 'accel_service.dart';
 import 'desktop_bridge.dart';
 import 'github_service.dart';
 import 'github_parser.dart';
@@ -51,6 +52,13 @@ class AppState extends ChangeNotifier {
   final Set<String> _updateBaseline = {};
   bool _firstRefresh = true;
 
+  // 下载加速源
+  bool _accelEnabled = true;
+  List<String> _customAccelSources = [];
+  String _activeAccelSource = defaultAccelSources.first;
+  bool _accelTesting = false;
+  final Map<String, AccelTestResult> _accelResults = {};
+
   final NotificationService _notify;
   final DesktopBridge _bridge;
 
@@ -90,6 +98,113 @@ class AppState extends ChangeNotifier {
   int get checkIntervalMinutes => _checkIntervalMinutes;
   bool get notifyEnabled => _notifyEnabled;
 
+  // ===== 下载加速源 =====
+
+  /// 是否启用下载加速源。
+  bool get accelEnabled => _accelEnabled;
+
+  /// 全部可选加速源：内置默认在前，自定义在后。
+  List<String> get accelSources =>
+      List.unmodifiable([...defaultAccelSources, ..._customAccelSources]);
+
+  /// 当前选中的加速源模板。
+  String get activeAccelSource => _activeAccelSource;
+
+  /// 正在测速中。
+  bool get accelTesting => _accelTesting;
+
+  /// 某个加速源最近一次测速结果（未测速为 null）。
+  AccelTestResult? accelResultOf(String template) => _accelResults[template];
+
+  /// 是否为内置加速源（内置不可删除）。
+  bool isBuiltinAccelSource(String template) =>
+      defaultAccelSources.contains(template);
+
+  /// 把原始 GitHub 下载链接按当前配置转换成实际下载链接。
+  String resolveDownloadUrl(String originalUrl) {
+    if (!_accelEnabled) return originalUrl;
+    final src = _activeAccelSource.trim();
+    if (src.isEmpty) return originalUrl;
+    return buildAccelUrl(src, originalUrl);
+  }
+
+  Future<void> setAccelEnabled(bool value) async {
+    _accelEnabled = value;
+    await _storage.setAccelEnabled(value);
+    notifyListeners();
+  }
+
+  /// 添加自定义加速源；返回错误信息，null 表示成功。
+  Future<String?> addAccelSource(String raw) async {
+    final t = raw.trim();
+    if (t.isEmpty) return '请输入加速源地址';
+    if (!t.startsWith('http://') && !t.startsWith('https://')) {
+      return '加速源需以 http:// 或 https:// 开头';
+    }
+    final check = Uri.tryParse(t.replaceAll('{url}', 'https://github.com'));
+    if (check == null || check.host.isEmpty) return '加速源格式无效';
+    if (accelSources.contains(t)) return '该加速源已存在';
+    _customAccelSources = [..._customAccelSources, t];
+    await _storage.setCustomAccelSources(_customAccelSources);
+    notifyListeners();
+    return null;
+  }
+
+  Future<void> removeAccelSource(String template) async {
+    if (isBuiltinAccelSource(template)) return;
+    _customAccelSources =
+        _customAccelSources.where((e) => e != template).toList();
+    _accelResults.remove(template);
+    await _storage.setCustomAccelSources(_customAccelSources);
+    if (_activeAccelSource == template) {
+      _activeAccelSource = accelSources.first;
+      await _storage.setActiveAccelSource(_activeAccelSource);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setActiveAccelSource(String template) async {
+    if (!accelSources.contains(template)) return;
+    _activeAccelSource = template;
+    await _storage.setActiveAccelSource(template);
+    notifyListeners();
+  }
+
+  /// 对全部加速源并发测速，测速完成后自动选中速度最快的一个。
+  Future<void> testAccelSources() async {
+    if (_accelTesting) return;
+    _accelTesting = true;
+    _accelResults.clear();
+    notifyListeners();
+
+    final sources = accelSources;
+    await Future.wait(sources.map((s) async {
+      final r = await AccelService.test(s);
+      _accelResults[s] = r;
+      notifyListeners();
+    }));
+
+    String? fastest;
+    double bestKbps = -1;
+    int bestMs = 1 << 30;
+    for (final s in sources) {
+      final r = _accelResults[s];
+      if (r == null || !r.ok) continue;
+      if (r.kbps > bestKbps ||
+          (r.kbps == bestKbps && r.elapsedMs < bestMs)) {
+        bestKbps = r.kbps;
+        bestMs = r.elapsedMs;
+        fastest = s;
+      }
+    }
+    if (fastest != null) {
+      _activeAccelSource = fastest;
+      await _storage.setActiveAccelSource(fastest);
+    }
+    _accelTesting = false;
+    notifyListeners();
+  }
+
   /// 按当前排序模式返回展示列表：时间序（updated_at 倒序）或自定义顺序。
   List<Subscription> get sortedSubscriptions {
     if (_sortMode == 'custom') {
@@ -125,6 +240,11 @@ class AppState extends ChangeNotifier {
     _autostart = await _storage.getAutostart();
     _checkIntervalMinutes = await _storage.getCheckIntervalMinutes();
     _notifyEnabled = await _storage.getNotifyEnabled();
+    _accelEnabled = await _storage.getAccelEnabled();
+    _customAccelSources = await _storage.getCustomAccelSources();
+    final storedActive = await _storage.getActiveAccelSource();
+    _activeAccelSource =
+        accelSources.contains(storedActive) ? storedActive : defaultAccelSources.first;
     _service = GithubService(token: _token);
     _ghd = GhdService(ghdPath: _ghdPath, downloadDir: _downloadDir);
     _subscriptions = await _storage.loadSubscriptions();
@@ -449,8 +569,9 @@ class AppState extends ChangeNotifier {
   Future<String?> sendToDownloader(Subscription sub) async {
     final cfgError = downloaderConfigError;
     if (cfgError != null) return cfgError;
-    final url = sub.lastAssetUrl;
-    if (url == null || url.isEmpty) return '当前暂无可下载的资源链接';
+    final rawUrl = sub.lastAssetUrl;
+    if (rawUrl == null || rawUrl.isEmpty) return '当前暂无可下载的资源链接';
+    final url = resolveDownloadUrl(rawUrl);
     try {
       final taskId = await _ghd.addTask(url: url, name: sub.lastAssetName);
       final updated = sub.copyWith(sentTaskId: taskId);

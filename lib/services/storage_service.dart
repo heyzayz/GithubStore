@@ -142,6 +142,46 @@ class StorageService {
     await _persist();
   }
 
+  /// 是否启用下载加速源（默认开启）。
+  Future<bool> getAccelEnabled() async {
+    await _ensureLoaded();
+    return _data['accel_enabled'] as bool? ?? true;
+  }
+
+  Future<void> setAccelEnabled(bool value) async {
+    await _ensureLoaded();
+    _data['accel_enabled'] = value;
+    await _persist();
+  }
+
+  /// 用户自定义添加的加速源模板列表。
+  Future<List<String>> getCustomAccelSources() async {
+    await _ensureLoaded();
+    final raw = _data['accel_custom_sources'];
+    if (raw is List) {
+      return raw.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+    }
+    return [];
+  }
+
+  Future<void> setCustomAccelSources(List<String> value) async {
+    await _ensureLoaded();
+    _data['accel_custom_sources'] = value;
+    await _persist();
+  }
+
+  /// 当前选中的加速源模板（空串表示未设置，使用内置第一个）。
+  Future<String> getActiveAccelSource() async {
+    await _ensureLoaded();
+    return (_data['accel_active'] as String?)?.trim() ?? '';
+  }
+
+  Future<void> setActiveAccelSource(String value) async {
+    await _ensureLoaded();
+    _data['accel_active'] = value.trim();
+    await _persist();
+  }
+
   Future<List<Subscription>> loadSubscriptions() async {
     await _ensureLoaded();
     final raw = _data['subscriptions'];
