@@ -136,6 +136,39 @@ void main() {
       );
       expect(hit, isNull);
     });
+
+    test('{version} 是完整 tag（去掉前导 v），含预发布后缀 alpha.2 时不再重复拼后缀', () {
+      final reims = [
+        'reims-go-v0.3.2-alpha.2-windows-amd64.exe',
+        'reims-go-v0.3.2-alpha.2-windows-amd64.zip',
+        'SHA256SUMS.txt',
+      ];
+      expect(
+        matchAssetName(
+          assetNames: reims,
+          pattern: 'reims-go-{version}-windows-amd64.zip',
+          version: 'v0.3.2-alpha.2',
+        ),
+        'reims-go-v0.3.2-alpha.2-windows-amd64.zip',
+      );
+      expect(
+        matchAssetName(
+          assetNames: reims,
+          pattern: 'reims-go-v{version}-windows-amd64.zip',
+          version: 'v0.3.2-alpha.2',
+        ),
+        'reims-go-v0.3.2-alpha.2-windows-amd64.zip',
+      );
+      // 再拼一次 -alpha.2 就会变成 -alpha.2-alpha.2，匹配不到
+      expect(
+        matchAssetName(
+          assetNames: reims,
+          pattern: 'reims-go-{version}-alpha.2-windows-amd64.zip',
+          version: 'v0.3.2-alpha.2',
+        ),
+        isNull,
+      );
+    });
   });
 
   group('pickAssetForSubscription', () {
