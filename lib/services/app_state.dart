@@ -402,6 +402,7 @@ class AppState extends ChangeNotifier {
     required String moveDir,
     required String runArgs,
     required bool prerelease,
+    String? selectedAssetName,
   }) async {
     final cfgError = downloaderConfigError;
     if (cfgError != null) return cfgError;
@@ -410,6 +411,7 @@ class AppState extends ChangeNotifier {
 
     final id = '${parsed.owner}/${parsed.repo}/${parsed.tag ?? 'latest'}'
         '_${DateTime.now().microsecondsSinceEpoch}';
+    final manual = selectedAssetName?.trim();
 
     final sub = Subscription(
       id: id,
@@ -422,6 +424,8 @@ class AppState extends ChangeNotifier {
       moveDir: moveDir.trim(),
       runArgs: runArgs.trim(),
       prerelease: prerelease,
+      selectedAssetName:
+          (manual == null || manual.isEmpty) ? null : manual,
       status: 'idle',
     );
     _subscriptions = [..._subscriptions, sub];
@@ -442,12 +446,14 @@ class AppState extends ChangeNotifier {
     required String moveDir,
     required String runArgs,
     required bool prerelease,
+    String? selectedAssetName,
   }) async {
     final parsed = parseGithubUrl(sourceUrl);
     if (parsed == null) return '无法解析链接，请输入 owner/repo 或完整 GitHub 链接';
     final idx = _subscriptions.indexWhere((e) => e.id == id);
     if (idx < 0) return '订阅不存在';
     final old = _subscriptions[idx];
+    final manual = selectedAssetName?.trim();
     final rebuilt = Subscription(
       id: old.id,
       sourceUrl: sourceUrl.trim(),
@@ -459,6 +465,8 @@ class AppState extends ChangeNotifier {
       moveDir: moveDir.trim(),
       runArgs: runArgs.trim(),
       prerelease: prerelease,
+      selectedAssetName:
+          (manual == null || manual.isEmpty) ? null : manual,
       lastVersion: old.lastVersion,
       lastCheckedAt: old.lastCheckedAt,
       lastAssetName: old.lastAssetName,
@@ -528,11 +536,13 @@ class AppState extends ChangeNotifier {
     _updateStatus(sub.id, status: 'loading');
     try {
       final release = await _service.fetchRelease(sub);
-      final asset = _service.pickAsset(release, sub.pattern);
+      final asset = pickAssetForSubscription(
+          release, sub.pattern, sub.selectedAssetName);
       // 更新检测用附件更新时间（与已下载基线同一口径）；
       // 卡片展示时间用 GitHub 页面的发布时间（滚动 Tag 则取较晚的更新时间）。
       final assetTime = asset?.updatedAt ?? release.updatedAt;
       final displayTime = resolveReleaseDisplayTime(release, asset) ?? assetTime;
+      final matched = asset != null;
       final updated = sub.copyWith(
         lastVersion: release.version,
         lastCheckedAt: DateTime.now().toUtc().toIso8601String(),
@@ -540,8 +550,10 @@ class AppState extends ChangeNotifier {
         lastAssetUrl: asset?.downloadUrl,
         lastAssetUpdatedAt: assetTime,
         lastReleaseTime: displayTime,
-        lastError: asset == null ? '未匹配到附件，已展示首个候选资源' : null,
-        clearError: asset != null,
+        lastError: matched ? null : '未匹配到附件，请编辑订阅在名称列表中手动选择文件名',
+        clearError: matched,
+        // 匹配失败时清空旧附件，卡片不选中任何资源，避免误下载旧链接。
+        clearAsset: !matched,
         status: 'ok',
       );
       _replace(updated);
@@ -570,7 +582,11 @@ class AppState extends ChangeNotifier {
     final cfgError = downloaderConfigError;
     if (cfgError != null) return cfgError;
     final rawUrl = sub.lastAssetUrl;
-    if (rawUrl == null || rawUrl.isEmpty) return '当前暂无可下载的资源链接';
+    if (rawUrl == null || rawUrl.isEmpty) {
+      return sub.lastError != null && sub.lastError!.contains('未匹配')
+          ? '未匹配到附件，请先编辑订阅，在名称列表中手动选择文件名'
+          : '当前暂无可下载的资源链接';
+    }
     final url = resolveDownloadUrl(rawUrl);
     try {
       final taskId = await _ghd.addTask(url: url, name: sub.lastAssetName);

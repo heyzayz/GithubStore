@@ -9,8 +9,12 @@ import '../theme.dart';
 
 /// 添加 / 编辑订阅对话框。
 ///
-/// 填入链接与匹配模板后，实时查询并在下方展示命中的文件名（多个取第一个）。
-/// 提交时返回 `(url, pattern, action, moveDir)`；取消返回 null。
+/// 顶部填写链接与下载完成后动作，底部依次是文件名匹配模板、版本通道与名称列表。
+/// - 模板留空：自动按 Windows 资源匹配；
+/// - 模板匹配不上：不自动选中任何附件，用户在名称列表中点击手动选中即可。
+/// - 文件名匹配模板修改后，在输入框失去焦点（鼠标离开 / 点击其它地方）时才重新刷新。
+///
+/// 提交时返回 `(url, pattern, action, moveDir, runArgs, prerelease, selectedAssetName)`；取消返回 null。
 class SubscriptionDialog extends StatefulWidget {
   final Subscription? initial;
   const SubscriptionDialog({super.key, this.initial});
@@ -24,12 +28,15 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
   late final TextEditingController _patternCtrl;
   late final TextEditingController _moveDirCtrl;
   late final TextEditingController _argsCtrl;
+  final FocusNode _patternFocus = FocusNode();
   late PostAction _action;
   late bool _prerelease;
   Timer? _debounce;
   bool _previewing = false;
   String? _urlError;
-  String? _previewName;
+  String? _selectedName;
+  String? _previewKey;
+  bool _appliedInitialManual = false;
   List<String> _candidates = [];
   String? _previewError;
   bool _previewDone = false;
@@ -53,20 +60,34 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
     _argsCtrl = TextEditingController(text: widget.initial?.runArgs ?? '');
     _action = widget.initial?.postAction ?? PostAction.none;
     _prerelease = widget.initial?.prerelease ?? false;
+    _selectedName = widget.initial?.selectedAssetName;
     _urlCtrl.addListener(_schedulePreview);
-    _patternCtrl.addListener(_schedulePreview);
+    // 文件名匹配模板：不在输入时刷新，失去焦点（鼠标离开）后再刷新。
+    _patternFocus.addListener(_onPatternFocusChanged);
     _schedulePreview();
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _patternFocus.removeListener(_onPatternFocusChanged);
+    _patternFocus.dispose();
     _urlCtrl.dispose();
     _patternCtrl.dispose();
     _moveDirCtrl.dispose();
     _argsCtrl.dispose();
     super.dispose();
   }
+
+  void _onPatternFocusChanged() {
+    if (!_patternFocus.hasFocus) {
+      _debounce?.cancel();
+      _runPreview();
+    }
+  }
+
+  String _previewKeyOf(String url, String pattern) =>
+      '$url|$pattern|$_prerelease';
 
   void _schedulePreview() {
     _debounce?.cancel();
@@ -81,7 +102,8 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
       setState(() {
         _previewing = false;
         _previewDone = false;
-        _previewName = null;
+        _selectedName = null;
+        _previewKey = null;
         _candidates = [];
         _previewError = null;
       });
@@ -94,12 +116,22 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
     final state = context.read<AppState>();
     final result = await state.previewMatch(url, pattern, prerelease: _prerelease);
     if (!mounted) return;
+    final initialManual = widget.initial?.selectedAssetName;
     setState(() {
       _previewing = false;
       _previewDone = true;
-      _previewName = result.matchedName;
       _candidates = result.candidates;
       _previewError = result.error;
+      _previewKey = _previewKeyOf(url, pattern);
+      if (!_appliedInitialManual &&
+          initialManual != null &&
+          initialManual.isNotEmpty &&
+          result.candidates.contains(initialManual)) {
+        _selectedName = initialManual;
+      } else {
+        _selectedName = result.matchedName;
+      }
+      _appliedInitialManual = true;
     });
   }
 
@@ -108,7 +140,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
     return AlertDialog(
       title: Text(_isEdit ? '编辑订阅' : '添加订阅'),
       content: SizedBox(
-        width: 480,
+        width: 500,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -116,7 +148,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
             children: [
               const Text(
                 '支持仓库链接、releases 页面或固定 Tag 链接；'
-                '留空模板时自动按 Windows 资源匹配，多个结果取第一个。',
+                '模板留空时自动按 Windows 资源匹配，填写了模板但匹配不上时不会自动选中，请在下方名称列表中手动选择。',
                 style: TextStyle(color: Color(0xFF6B7280), fontSize: 13),
               ),
               const SizedBox(height: 16),
@@ -148,28 +180,6 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
                   hintText: 'https://github.com/owner/repo 或 .../releases/tag/v1.0',
                   errorText: _urlError,
                 ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _patternCtrl,
-                decoration: const InputDecoration(
-                  labelText: '文件名匹配模板（可选）',
-                  hintText: 'App-{version}-windows-x64.exe 或完整文件名',
-                ),
-              ),
-              const SizedBox(height: 14),
-              DropdownButtonFormField<bool>(
-                initialValue: _prerelease,
-                decoration: const InputDecoration(
-                    isDense: true, labelText: '版本通道'),
-                items: const [
-                  DropdownMenuItem(value: false, child: Text('最新稳定版')),
-                  DropdownMenuItem(value: true, child: Text('最新预览版（Pre-release）')),
-                ],
-                onChanged: (v) {
-                  setState(() => _prerelease = v ?? false);
-                  _schedulePreview();
-                },
               ),
               const SizedBox(height: 16),
               const Text('下载完成后',
@@ -206,7 +216,34 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
                   ),
                 ),
               ],
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _patternCtrl,
+                focusNode: _patternFocus,
+                decoration: const InputDecoration(
+                  labelText: '文件名匹配模板（可选）',
+                  hintText: 'App-{version}-windows-x64.exe 或完整文件名',
+                ),
+                onSubmitted: (_) {
+                  _debounce?.cancel();
+                  _runPreview();
+                },
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<bool>(
+                initialValue: _prerelease,
+                decoration: const InputDecoration(
+                    isDense: true, labelText: '版本通道'),
+                items: const [
+                  DropdownMenuItem(value: false, child: Text('最新稳定版')),
+                  DropdownMenuItem(value: true, child: Text('最新预览版（Pre-release）')),
+                ],
+                onChanged: (v) {
+                  setState(() => _prerelease = v ?? false);
+                  _schedulePreview();
+                },
+              ),
+              const SizedBox(height: 16),
               _previewBox(),
             ],
           ),
@@ -248,8 +285,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
         color: Colors.redAccent,
       );
     }
-    final matched = _previewName;
-    final others = _candidates.where((n) => n != matched).toList();
+    final selected = _selectedName;
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -259,54 +295,70 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (matched != null)
-            _assetRow(
-              name: matched,
-              selected: true,
+          if (selected == null && _candidates.isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: Text(
+                '未匹配到附件，请在下方名称列表中手动选择一个文件名',
+                style: TextStyle(color: Colors.redAccent, fontSize: 12),
+              ),
             ),
-          if (matched == null && _candidates.isEmpty)
+          if (_candidates.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 4),
-              child: Text('未匹配到附件',
+              child: Text('该 Release 没有可下载的附件',
                   style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
             ),
-          for (final name in others) _assetRow(name: name, selected: false),
+          for (final name in _candidates)
+            _assetRow(
+              name: name,
+              selected: name == selected,
+              onTap: () => setState(() => _selectedName = name),
+            ),
         ],
       ),
     );
   }
 
-  Widget _assetRow({required String name, required bool selected}) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 2),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: selected
-            ? Colors.green.withOpacity(0.10)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            selected ? Icons.check_circle : Icons.circle_outlined,
-            size: 15,
-            color: selected ? Colors.green : AppTheme.textSecondary,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: selected ? AppTheme.textPrimary : AppTheme.textSecondary,
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+  Widget _assetRow({
+    required String name,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected
+              ? Colors.green.withOpacity(0.10)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              selected ? Icons.check_circle : Icons.circle_outlined,
+              size: 15,
+              color: selected ? Colors.green : AppTheme.textSecondary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? AppTheme.textPrimary : AppTheme.textSecondary,
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -348,13 +400,21 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
       return;
     }
     setState(() => _urlError = null);
+
+    // 如果链接 / 模板 / 通道在预览之后又被改过（例如改完模板没等刷新就点按钮），
+    // 不沿用旧的手动选中项，让保存后的查询按新条件重新匹配。
+    final pattern = _patternCtrl.text.trim();
+    final key = _previewKeyOf(url, pattern);
+    final selectedName = _previewKey == key ? _selectedName : null;
+
     Navigator.of(context).pop((
       url: url,
-      pattern: _patternCtrl.text.trim(),
+      pattern: pattern,
       action: _action,
       moveDir: _moveDirCtrl.text.trim(),
       runArgs: _argsCtrl.text.trim(),
       prerelease: _prerelease,
+      selectedAssetName: selectedName,
     ));
   }
 }

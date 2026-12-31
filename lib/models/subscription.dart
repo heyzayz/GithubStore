@@ -66,6 +66,9 @@ class Subscription {
   /// 是否追踪预发布版（Pre-release）；false 只取最新稳定版。
   final bool prerelease;
 
+  /// 用户在附件列表中手动选中的文件名；为空表示按 [pattern] 自动匹配。
+  final String? selectedAssetName;
+
   /// 最近一次查询到的版本号（tag_name）。
   final String? lastVersion;
 
@@ -111,6 +114,7 @@ class Subscription {
     this.moveDir = '',
     this.runArgs = '',
     this.prerelease = false,
+    this.selectedAssetName,
     this.lastVersion,
     this.lastCheckedAt,
     this.lastAssetName,
@@ -166,6 +170,7 @@ class Subscription {
     String? lastReleaseTime,
     String? lastError,
     bool clearError = false,
+    bool clearAsset = false,
     String? status,
     String? downloadedVersion,
     String? downloadedAssetUpdatedAt,
@@ -187,10 +192,11 @@ class Subscription {
       moveDir: moveDir ?? this.moveDir,
       runArgs: runArgs ?? this.runArgs,
       prerelease: prerelease ?? this.prerelease,
+      selectedAssetName: selectedAssetName,
       lastVersion: lastVersion ?? this.lastVersion,
       lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
-      lastAssetName: lastAssetName ?? this.lastAssetName,
-      lastAssetUrl: lastAssetUrl ?? this.lastAssetUrl,
+      lastAssetName: clearAsset ? null : (lastAssetName ?? this.lastAssetName),
+      lastAssetUrl: clearAsset ? null : (lastAssetUrl ?? this.lastAssetUrl),
       lastAssetUpdatedAt: lastAssetUpdatedAt ?? this.lastAssetUpdatedAt,
       lastReleaseTime: lastReleaseTime ?? this.lastReleaseTime,
       lastError: clearError ? null : (lastError ?? this.lastError),
@@ -213,6 +219,7 @@ class Subscription {
         moveDir: json['move_dir'] ?? '',
         runArgs: json['run_args'] ?? '',
         prerelease: json['prerelease'] == true,
+        selectedAssetName: json['selected_asset_name'],
         lastVersion: json['last_version'],
         lastCheckedAt: json['last_checked_at'],
         lastAssetName: json['last_asset_name'],
@@ -237,6 +244,7 @@ class Subscription {
         'move_dir': moveDir,
         'run_args': runArgs,
         'prerelease': prerelease,
+        'selected_asset_name': selectedAssetName,
         'last_version': lastVersion,
         'last_checked_at': lastCheckedAt,
         'last_asset_name': lastAssetName,

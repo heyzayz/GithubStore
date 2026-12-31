@@ -46,6 +46,33 @@ String? resolveReleaseDisplayTime(ReleaseResult release, GithubAsset? asset) {
   return release.publishedAt ?? asset?.updatedAt ?? release.updatedAt;
 }
 
+/// 为一条订阅挑选附件：
+/// 1. 有手动选中的文件名 [selectedAssetName]，且当前 Release 中存在同名附件 -> 直接用它；
+/// 2. 否则按文件名模板 [pattern] 严格匹配（模板匹配不到就是 null，不自动兜底）。
+GithubAsset? pickAssetForSubscription(
+  ReleaseResult release,
+  String pattern,
+  String? selectedAssetName,
+) {
+  final manual = selectedAssetName?.trim() ?? '';
+  if (manual.isNotEmpty) {
+    for (final a in release.assets) {
+      if (a.name == manual) return a;
+    }
+  }
+  final names = release.assets.map((a) => a.name).toList();
+  final matched = matchAssetName(
+    assetNames: names,
+    pattern: pattern,
+    version: release.version,
+  );
+  if (matched == null) return null;
+  for (final a in release.assets) {
+    if (a.name == matched) return a;
+  }
+  return null;
+}
+
 /// 调用 GitHub REST API 查询 Release 与附件。
 class GithubService {
   static const _apiHost = 'api.github.com';
@@ -181,20 +208,9 @@ class GithubService {
     }
   }
 
-  /// 按订阅模板在附件中匹配最佳附件。
-  GithubAsset? pickAsset(ReleaseResult release, String pattern) {
-    final names = release.assets.map((a) => a.name).toList();
-    final matched = matchAssetName(
-      assetNames: names,
-      pattern: pattern,
-      version: release.version,
-    );
-    if (matched == null) return null;
-    for (final a in release.assets) {
-      if (a.name == matched) return a;
-    }
-    return null;
-  }
+  /// 按订阅模板在附件中匹配最佳附件（未手动选中时的纯模板匹配）。
+  GithubAsset? pickAsset(ReleaseResult release, String pattern) =>
+      pickAssetForSubscription(release, pattern, null);
 }
 
 class GithubApiException implements Exception {

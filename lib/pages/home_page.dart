@@ -409,7 +409,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _openAdd(BuildContext context, AppState state) async {
     final result = await showDialog<
-        ({String url, String pattern, PostAction action, String moveDir, String runArgs, bool prerelease})>(
+        ({String url, String pattern, PostAction action, String moveDir, String runArgs, bool prerelease, String? selectedAssetName})>(
       context: context,
       builder: (_) => const SubscriptionDialog(),
     );
@@ -421,6 +421,7 @@ class _HomePageState extends State<HomePage> {
       moveDir: result.moveDir,
       runArgs: result.runArgs,
       prerelease: result.prerelease,
+      selectedAssetName: result.selectedAssetName,
     );
     if (!context.mounted) return;
     BannerService.instance.show(
@@ -432,7 +433,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _openEdit(
       BuildContext context, AppState state, Subscription sub) async {
     final result = await showDialog<
-        ({String url, String pattern, PostAction action, String moveDir, String runArgs, bool prerelease})>(
+        ({String url, String pattern, PostAction action, String moveDir, String runArgs, bool prerelease, String? selectedAssetName})>(
       context: context,
       builder: (_) => SubscriptionDialog(initial: sub),
     );
@@ -445,6 +446,7 @@ class _HomePageState extends State<HomePage> {
       moveDir: result.moveDir,
       runArgs: result.runArgs,
       prerelease: result.prerelease,
+      selectedAssetName: result.selectedAssetName,
     );
     if (!context.mounted) return;
     BannerService.instance.show(

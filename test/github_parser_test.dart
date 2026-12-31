@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:github_store/models/github_asset.dart';
 import 'package:github_store/services/github_parser.dart';
+import 'package:github_store/services/github_service.dart';
 
 void main() {
   group('parseGithubUrl', () {
@@ -91,7 +93,7 @@ void main() {
       expect(hit, 'BiliSail-1.3.4+7-windows-x64.exe');
     });
 
-    test('模板未指定架构时兜底优先 x64 而非 arm64', () {
+    test('模板匹配不上时不自动兜底，返回 null', () {
       final bili = [
         'BiliSail-1.3.4+7-windows-arm64.exe',
         'BiliSail-1.3.4+7-windows-x64.exe',
@@ -101,7 +103,66 @@ void main() {
         pattern: 'BiliSail-{version}-windows.exe',
         version: '1.3.4+7',
       );
-      expect(hit, 'BiliSail-1.3.4+7-windows-x64.exe');
+      expect(hit, isNull);
+    });
+
+    test('模板写了片段时按包含匹配', () {
+      final hit = matchAssetName(
+        assetNames: assets,
+        pattern: 'x64-setup',
+        version: '2.1.0',
+      );
+      expect(hit, 'Clash.Nyanpasu_2.1.0_x64-setup.exe');
+    });
+
+    test('模板与任何附件都不匹配时返回 null', () {
+      final hit = matchAssetName(
+        assetNames: assets,
+        pattern: 'Clash.Nyanpasu_2.1.0_x64-setup.exe.extra',
+        version: '2.1.0',
+      );
+      expect(hit, isNull);
+    });
+  });
+
+  group('pickAssetForSubscription', () {
+    final release = ReleaseResult(
+      version: 'v1.3.4+7',
+      assets: const [
+        GithubAsset(
+          id: '1',
+          name: 'BiliSail-1.3.4+7-windows-arm64.exe',
+          downloadUrl: 'https://github.com/o/r/releases/download/v1.3.4+7/arm64.exe',
+        ),
+        GithubAsset(
+          id: '2',
+          name: 'BiliSail-1.3.4+7-windows-x64.exe',
+          downloadUrl: 'https://github.com/o/r/releases/download/v1.3.4+7/x64.exe',
+        ),
+      ],
+    );
+
+    test('模板匹配成功时直接用匹配结果', () {
+      final a = pickAssetForSubscription(
+          release, 'BiliSail-{version}-windows-x64.exe', null);
+      expect(a?.name, 'BiliSail-1.3.4+7-windows-x64.exe');
+    });
+
+    test('模板匹配失败时不选中任何附件', () {
+      final a = pickAssetForSubscription(release, 'not-exist-{version}.exe', null);
+      expect(a, isNull);
+    });
+
+    test('手动选中的文件名优先于模板', () {
+      final a = pickAssetForSubscription(
+          release, 'BiliSail-{version}-windows-x64.exe', 'BiliSail-1.3.4+7-windows-arm64.exe');
+      expect(a?.name, 'BiliSail-1.3.4+7-windows-arm64.exe');
+    });
+
+    test('手动选中的文件在当前 Release 中不存在时回退按模板匹配', () {
+      final a = pickAssetForSubscription(
+          release, 'BiliSail-{version}-windows-x64.exe', 'old-name.exe');
+      expect(a?.name, 'BiliSail-1.3.4+7-windows-x64.exe');
     });
   });
 }
