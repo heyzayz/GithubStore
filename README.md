@@ -8,7 +8,7 @@
 
 基于 Flutter 的 Windows 桌面应用：自动追踪订阅仓库的最新 Release、匹配 Windows 安装包，一键发送到 Ghost Downloader（`ghd`）下载，并管理下载后的后续动作。
 
-[![version](https://img.shields.io/badge/version-v1.0.0-blue)](README.md)
+[![version](https://img.shields.io/badge/version-v1.0.1-blue)](README.md)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)](#)
 [![flutter](https://img.shields.io/badge/Flutter-3.50-54C5F8)](#)
@@ -195,8 +195,8 @@ flutter test
 
 ```bash
 # 打标签并推送以发布 Release
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
 ---
