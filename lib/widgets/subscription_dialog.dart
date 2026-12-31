@@ -35,6 +35,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
   bool _previewing = false;
   String? _urlError;
   String? _selectedName;
+  String? _currentVersion;
   List<String> _candidates = [];
   String? _previewError;
   bool _previewDone = false;
@@ -97,6 +98,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
         _previewing = false;
         _previewDone = false;
         _selectedName = null;
+        _currentVersion = null;
         _candidates = [];
         _previewError = null;
       });
@@ -115,6 +117,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
       _candidates = result.candidates;
       _previewError = result.error;
       _selectedName = result.matchedName;
+      _currentVersion = result.version;
     });
   }
 
@@ -249,6 +252,15 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
 
   /// 文件名匹配模板上方的语法提示：{version} 变量含义与支持的匹配方式。
   Widget _patternHelp() {
+    final tag = _currentVersion?.trim();
+    final String versionDesc;
+    if (tag == null || tag.isEmpty) {
+      versionDesc = '变量，会替换为当前获取到的 Release 版本号（去掉前导 v）；'
+          '填入链接并查询后这里会显示实际值';
+    } else {
+      final value = tag.replaceFirst(RegExp(r'^v'), '');
+      versionDesc = '变量，当前获取到的版本号，将替换为「$tag」→ 使用「$value」';
+    }
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       decoration: BoxDecoration(
@@ -269,8 +281,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
           const SizedBox(height: 4),
           _patternRule(
             '{version}',
-            '变量，替换为当前 Release 的 Tag 版本号（去掉前导 v），'
-                '如 Tag v0.3.2-alpha.2 → 0.3.2-alpha.2；示例：reims-go-v{version}-windows-amd64.zip',
+            versionDesc,
           ),
           _patternRule(
             '完整文件名',

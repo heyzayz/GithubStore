@@ -20,7 +20,15 @@ class PreviewResult {
   final List<String> candidates;
   final String? error;
 
-  const PreviewResult({this.matchedName, this.candidates = const [], this.error});
+  /// 当前 Release 的 Tag 版本号（即 `{version}` 替换值来源）。
+  final String? version;
+
+  const PreviewResult({
+    this.matchedName,
+    this.candidates = const [],
+    this.error,
+    this.version,
+  });
   bool get ok => error == null;
 }
 
@@ -387,6 +395,7 @@ class AppState extends ChangeNotifier {
         matchedName: asset?.name,
         candidates: candidates,
         error: asset == null ? '未匹配到附件' : null,
+        version: release.version,
       );
     } catch (e) {
       return PreviewResult(error: e.toString());
