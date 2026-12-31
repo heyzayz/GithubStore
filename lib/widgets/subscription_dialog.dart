@@ -255,11 +255,9 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
     final tag = _currentVersion?.trim();
     final String versionDesc;
     if (tag == null || tag.isEmpty) {
-      versionDesc = '变量，会替换为当前获取到的 Release 版本号（去掉前导 v）；'
-          '填入链接并查询后这里会显示实际值';
+      versionDesc = '变量，替换为当前获取到的版本号';
     } else {
-      final value = tag.replaceFirst(RegExp(r'^v'), '');
-      versionDesc = '变量，替换为当前获取到的版本号「$value」';
+      versionDesc = '变量，替换为当前获取到的版本号「$tag」';
     }
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
