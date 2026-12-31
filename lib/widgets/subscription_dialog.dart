@@ -259,7 +259,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
           '填入链接并查询后这里会显示实际值';
     } else {
       final value = tag.replaceFirst(RegExp(r'^v'), '');
-      versionDesc = '变量，当前获取到的版本号，将替换为「$tag」→ 使用「$value」';
+      versionDesc = '变量，替换为当前获取到的版本号「$value」';
     }
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),

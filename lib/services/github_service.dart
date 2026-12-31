@@ -24,12 +24,20 @@ class ReleaseResult {
 
 /// 计算卡片「最新」处应展示的更新时间：
 /// - 普通 Release：取 GitHub 页面显示的发布时间 `published_at`（发布后编辑说明会改 `updated_at`，不能当更新时间）；
-/// - 滚动 Tag（如 `pre-release`，`published_at` 远早于资源上传时间）：取附件更新时间与 Release `updated_at` 中较晚者。
+/// - 滚动 Tag（如 `pre-release`，`published_at` 远早于资源上传/更新时间）：取附件更新时间与 Release `updated_at` 中较晚者；
+/// - 模板未匹配到附件时：普通发布仍取发布时间；若 `updated_at` 比 `published_at` 晚超过 1 天，
+///   视为滚动 Tag，取 `updated_at`，保证没匹配到附件时也反映最新一次 Release 更新。
 String? resolveReleaseDisplayTime(ReleaseResult release, GithubAsset? asset) {
   final pub = DateTime.tryParse(release.publishedAt ?? '');
   final assetT = DateTime.tryParse(asset?.updatedAt ?? '');
   final upd = DateTime.tryParse(release.updatedAt ?? '');
-  if (pub != null && (assetT == null || !pub.isBefore(assetT))) {
+  final isNormalPublish = () {
+    if (pub == null) return false;
+    if (assetT != null) return !pub.isBefore(assetT);
+    if (upd == null) return true;
+    return upd.difference(pub) <= const Duration(days: 1);
+  }();
+  if (pub != null && isNormalPublish) {
     return release.publishedAt;
   }
   final candidates = <DateTime>[

@@ -61,4 +61,15 @@ void main() {
     );
     expect(resolveReleaseDisplayTime(release, null), '2026-12-30T14:49:20Z');
   });
+
+  test('未匹配到附件且为滚动 Tag（published 远早于 updated）时取 updated_at', () {
+    final release = ReleaseResult(
+      version: 'pre-release',
+      publishedAt: '2023-11-11T14:20:52Z',
+      updatedAt: '2026-12-31T03:27:13Z',
+      assets: const [],
+      releaseUrl: null,
+    );
+    expect(resolveReleaseDisplayTime(release, null), '2026-12-31T03:27:13Z');
+  });
 }
