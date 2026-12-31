@@ -1,0 +1,230 @@
+/// 订阅类型：按固定 Tag、按最新 Release，或仓库默认（自动回退 releases）。
+enum ReleaseMode { tag, latest, releases }
+
+/// 下载完成后的后续动作。
+enum PostAction {
+  /// 什么都不做。
+  none,
+
+  /// 直接运行下载到的程序。
+  run,
+
+  /// 移动到指定目录（移动前先 kill 同名进程）。
+  move,
+
+  /// 打开下载所在目录。
+  openFolder,
+}
+
+extension PostActionX on PostAction {
+  String get id => switch (this) {
+        PostAction.none => 'none',
+        PostAction.run => 'run',
+        PostAction.move => 'move',
+        PostAction.openFolder => 'openFolder',
+      };
+
+  static PostAction fromId(String? value) => switch (value) {
+        'run' => PostAction.run,
+        'move' => PostAction.move,
+        'openFolder' => PostAction.openFolder,
+        _ => PostAction.none,
+      };
+}
+
+/// 一条订阅配置：GitHub 仓库地址（可选固定 tag）+ 文件名匹配规则。
+class Subscription {
+  final String id;
+
+  /// 原始填写链接，例如：
+  /// https://github.com/libnyanpasu/clash-nyanpasu/releases/tag/pre-release
+  /// https://github.com/CKopoer/BiliSail
+  /// https://github.com/clash-verge-rev/clash-verge-rev/releases
+  final String sourceUrl;
+
+  /// 解析出的 owner / repo。
+  final String owner;
+  final String repo;
+
+  /// 固定 tag，为空表示跟随最新 Release。
+  final String? tag;
+
+  /// 文件名匹配模板，例如：
+  /// `BiliSail-{version}-windows-x64.exe`
+  /// 或具体文件名 `Clash.Nyanpasu_2.1.0_x64-setup.exe`。
+  final String pattern;
+
+  /// 下载完成后的动作。
+  final PostAction postAction;
+
+  /// 动作选为「移动」时的目标目录。
+  final String moveDir;
+
+  /// 运行程序时附加的命令行参数，例如 `/S /R`。
+  final String runArgs;
+
+  /// 是否追踪预发布版（Pre-release）；false 只取最新稳定版。
+  final bool prerelease;
+
+  /// 最近一次查询到的版本号（tag_name）。
+  final String? lastVersion;
+
+  /// 最近一次查询到的 Release 发布时间 / 资源更新时间（UTC ISO）。
+  final String? lastCheckedAt;
+
+  /// 最近命中的附件名称。
+  final String? lastAssetName;
+
+  /// 最近命中附件的下载链接。
+  final String? lastAssetUrl;
+
+  /// 最近命中附件的更新时间（UTC ISO）。
+  final String? lastAssetUpdatedAt;
+
+  /// 最近一次查询错误信息。
+  final String? lastError;
+
+  /// 查询状态：loading / ok / error。
+  final String status;
+
+  /// 上次成功发送到下载器并已完成的版本号（红点基线）。
+  final String? downloadedVersion;
+
+  /// 上次已下载资源的 GitHub 更新时间（UTC ISO）。
+  final String? downloadedAssetUpdatedAt;
+
+  /// 已发送到下载器、尚未确认完成的任务 ID（ghd taskId）。
+  final String? sentTaskId;
+
+  const Subscription({
+    required this.id,
+    required this.sourceUrl,
+    required this.owner,
+    required this.repo,
+    required this.pattern,
+    this.tag,
+    this.postAction = PostAction.none,
+    this.moveDir = '',
+    this.runArgs = '',
+    this.prerelease = false,
+    this.lastVersion,
+    this.lastCheckedAt,
+    this.lastAssetName,
+    this.lastAssetUrl,
+    this.lastAssetUpdatedAt,
+    this.lastError,
+    this.status = 'idle',
+    this.downloadedVersion,
+    this.downloadedAssetUpdatedAt,
+    this.sentTaskId,
+  });
+
+  ReleaseMode get mode =>
+      tag != null && tag!.isNotEmpty ? ReleaseMode.tag : ReleaseMode.latest;
+
+  /// 相对已下载基线，当前是否有新的版本更新（用于最新版本标红）。
+  bool get hasUpdate =>
+      downloadedVersion != null &&
+      lastVersion != null &&
+      lastVersion != downloadedVersion;
+
+  /// 是否需要展示红点：从未下载过，或已下载基线之后又有新版本。
+  bool get hasNew =>
+      lastVersion != null &&
+      (downloadedVersion == null || downloadedVersion != lastVersion);
+
+  Subscription copyWith({
+    String? lastVersion,
+    String? lastCheckedAt,
+    String? lastAssetName,
+    String? lastAssetUrl,
+    String? lastAssetUpdatedAt,
+    String? lastError,
+    bool clearError = false,
+    String? status,
+    String? downloadedVersion,
+    String? downloadedAssetUpdatedAt,
+    String? sentTaskId,
+    bool clearSentTask = false,
+    PostAction? postAction,
+    String? moveDir,
+    String? runArgs,
+    bool? prerelease,
+  }) {
+    return Subscription(
+      id: id,
+      sourceUrl: sourceUrl,
+      owner: owner,
+      repo: repo,
+      tag: tag,
+      pattern: pattern,
+      postAction: postAction ?? this.postAction,
+      moveDir: moveDir ?? this.moveDir,
+      runArgs: runArgs ?? this.runArgs,
+      prerelease: prerelease ?? this.prerelease,
+      lastVersion: lastVersion ?? this.lastVersion,
+      lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
+      lastAssetName: lastAssetName ?? this.lastAssetName,
+      lastAssetUrl: lastAssetUrl ?? this.lastAssetUrl,
+      lastAssetUpdatedAt: lastAssetUpdatedAt ?? this.lastAssetUpdatedAt,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+      status: status ?? this.status,
+      downloadedVersion: downloadedVersion ?? this.downloadedVersion,
+      downloadedAssetUpdatedAt:
+          downloadedAssetUpdatedAt ?? this.downloadedAssetUpdatedAt,
+      sentTaskId: clearSentTask ? null : (sentTaskId ?? this.sentTaskId),
+    );
+  }
+
+  factory Subscription.fromJson(Map<String, dynamic> json) => Subscription(
+        id: json['id'] ?? '',
+        sourceUrl: json['source_url'] ?? '',
+        owner: json['owner'] ?? '',
+        repo: json['repo'] ?? '',
+        tag: json['tag'],
+        pattern: json['pattern'] ?? '',
+        postAction: PostActionX.fromId(json['post_action']),
+        moveDir: json['move_dir'] ?? '',
+        runArgs: json['run_args'] ?? '',
+        prerelease: json['prerelease'] == true,
+        lastVersion: json['last_version'],
+        lastCheckedAt: json['last_checked_at'],
+        lastAssetName: json['last_asset_name'],
+        lastAssetUrl: json['last_asset_url'],
+        lastAssetUpdatedAt: json['last_asset_updated_at'],
+        lastError: json['last_error'],
+        status: json['status'] ?? 'idle',
+        downloadedVersion: json['downloaded_version'],
+        downloadedAssetUpdatedAt: json['downloaded_asset_updated_at'],
+        sentTaskId: json['sent_task_id'],
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'source_url': sourceUrl,
+        'owner': owner,
+        'repo': repo,
+        'tag': tag,
+        'pattern': pattern,
+        'post_action': postAction.id,
+        'move_dir': moveDir,
+        'run_args': runArgs,
+        'prerelease': prerelease,
+        'last_version': lastVersion,
+        'last_checked_at': lastCheckedAt,
+        'last_asset_name': lastAssetName,
+        'last_asset_url': lastAssetUrl,
+        'last_asset_updated_at': lastAssetUpdatedAt,
+        'last_error': lastError,
+        'status': status,
+        'downloaded_version': downloadedVersion,
+        'downloaded_asset_updated_at': downloadedAssetUpdatedAt,
+        'sent_task_id': sentTaskId,
+      };
+
+  String get displayName => '$owner/$repo';
+
+  /// 项目主页地址（GitHub 仓库）。
+  String get repoUrl =>
+      owner.isEmpty || repo.isEmpty ? '' : 'https://github.com/$owner/$repo';
+}

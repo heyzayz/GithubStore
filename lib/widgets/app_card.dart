@@ -1,0 +1,245 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../models/subscription.dart';
+import '../services/banner_service.dart';
+import '../theme.dart';
+import '../utils/format.dart';
+
+class AppCard extends StatelessWidget {
+  final Subscription sub;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+  final VoidCallback onDownload;
+  final VoidCallback onIgnore;
+
+  const AppCard({
+    super.key,
+    required this.sub,
+    required this.onEdit,
+    required this.onDelete,
+    required this.onDownload,
+    required this.onIgnore,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasUpdate = sub.hasUpdate;
+    final showDot = sub.hasNew;
+    final url = sub.lastAssetUrl;
+    final hasUrl = url != null && url.isNotEmpty;
+    final latestColor = hasUpdate ? Colors.redAccent : AppTheme.textPrimary;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.cardBg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              if (showDot) ...[
+                const _RedDot(size: 9),
+                const SizedBox(width: 6),
+              ],
+              CircleAvatar(
+                radius: 12,
+                backgroundColor: AppTheme.primary.withOpacity(0.12),
+                child: Text(
+                  sub.owner.isNotEmpty ? sub.owner[0].toUpperCase() : '?',
+                  style: const TextStyle(
+                    color: AppTheme.primary,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  sub.repo,
+                  style: theme.textTheme.titleSmall
+                      ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              PopupMenuButton<String>(
+                padding: EdgeInsets.zero,
+                tooltip: '更多操作',
+                icon: const Icon(Icons.more_horiz,
+                    size: 16, color: AppTheme.textSecondary),
+                onSelected: (v) {
+                  if (v == 'edit') onEdit();
+                  if (v == 'delete') onDelete();
+                  if (v == 'ignore') onIgnore();
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('编辑订阅')),
+                  PopupMenuItem(value: 'ignore', child: Text('忽略当前版本')),
+                  PopupMenuItem(value: 'delete', child: Text('删除订阅')),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _versionBlock(
+                  label: '已下载',
+                  version: sub.downloadedVersion,
+                  time: sub.downloadedAssetUpdatedAt,
+                  color: AppTheme.textSecondary,
+                  emptyText: '已安装最新版',
+                ),
+              ),
+              Expanded(
+                child: _versionBlock(
+                  label: '最新',
+                  version: sub.lastVersion,
+                  time: sub.lastAssetUpdatedAt,
+                  color: latestColor,
+                ),
+              ),
+            ],
+          ),
+          if (sub.lastError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                sub.lastError!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.redAccent, fontSize: 10),
+              ),
+            ),
+          const SizedBox(height: 8),
+          _actions(context, hasUrl, url, sub.repoUrl),
+        ],
+      ),
+    );
+  }
+
+  Widget _versionBlock({
+    required String label,
+    required String? version,
+    required String? time,
+    required Color color,
+    String? emptyText,
+  }) {
+    final hasVersion = version != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+              color: AppTheme.textSecondary, fontSize: 11, height: 1.2),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          hasVersion ? version : (emptyText ?? '—'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              color: color, fontWeight: FontWeight.w600, fontSize: 12, height: 1.2),
+        ),
+        if (hasVersion)
+          Text(
+            formatBeijingTime(time),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: color, fontSize: 10, height: 1.2),
+          ),
+      ],
+    );
+  }
+
+  Widget _actions(BuildContext context, bool hasUrl, String? url, String repoUrl) {
+    return Row(
+      children: [
+        Expanded(
+          child: ElevatedButton.icon(
+            onPressed: hasUrl ? onDownload : null,
+            icon: const Icon(Icons.download, size: 14),
+            label: const Text('下载', style: TextStyle(fontSize: 12)),
+            style: ElevatedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              minimumSize: const Size(0, 30),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        IconButton(
+          tooltip: '复制链接',
+          onPressed: hasUrl && url != null ? () => _copy(context, url) : null,
+          icon: const Icon(Icons.copy, size: 15),
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+        ),
+        IconButton(
+          tooltip: '打开 Release',
+          onPressed: hasUrl && url != null ? () => _open(url) : null,
+          icon: const Icon(Icons.open_in_new, size: 15),
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+        ),
+        IconButton(
+          tooltip: '访问项目',
+          onPressed: repoUrl.isNotEmpty ? () => _open(repoUrl) : null,
+          icon: const Icon(Icons.code, size: 15),
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _copy(BuildContext context, String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!context.mounted) return;
+    BannerService.instance.show('下载链接已复制到剪贴板');
+  }
+
+  Future<void> _open(String url) async {
+    await launchUrl(Uri.parse(url));
+  }
+}
+
+/// 卡片左上角小红点。
+class _RedDot extends StatelessWidget {
+  final double size;
+  const _RedDot({this.size = 9});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: const BoxDecoration(
+        color: Colors.redAccent,
+        shape: BoxShape.circle,
+      ),
+    );
+  }
+}

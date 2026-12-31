@@ -1,0 +1,568 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../models/download_task.dart';
+import '../models/subscription.dart';
+import 'desktop_bridge.dart';
+import 'github_service.dart';
+import 'github_parser.dart';
+import 'ghd_service.dart';
+import 'notification_service.dart';
+import 'post_action_service.dart';
+import 'storage_service.dart';
+
+/// 订阅链接 + 模板的实时预览结果。
+class PreviewResult {
+  final String? matchedName;
+  final List<String> candidates;
+  final String? error;
+
+  const PreviewResult({this.matchedName, this.candidates = const [], this.error});
+  bool get ok => error == null;
+}
+
+/// 应用全局状态：订阅列表、Token、下载器任务、查询与刷新动作。
+class AppState extends ChangeNotifier {
+  final StorageService _storage = StorageService();
+  final PostActionService _postActions = PostActionService();
+  GithubService _service;
+  GhdService _ghd;
+
+  List<Subscription> _subscriptions = [];
+  List<DownloadTask> _tasks = [];
+  String? _token;
+  bool _loading = false;
+  bool _tasksLoading = false;
+
+  String _ghdPath = '';
+  String _downloadDir = '';
+  bool _autoCheck = true;
+  String _sortMode = 'time';
+  List<String> _customOrder = [];
+  String? _tasksError;
+  String? _lastPostMessage;
+
+  bool _autostart = false;
+  int _checkIntervalMinutes = 60;
+  bool _notifyEnabled = true;
+  Timer? _pollTimer;
+  final Set<String> _updateBaseline = {};
+  bool _firstRefresh = true;
+
+  final NotificationService _notify;
+  final DesktopBridge _bridge;
+
+  AppState({NotificationService? notify, DesktopBridge? bridge})
+      : _notify = notify ?? NotificationService.instance,
+        _bridge = bridge ?? DesktopBridge(),
+        _service = GithubService(token: null),
+        _ghd = GhdService(ghdPath: '', downloadDir: '');
+
+  List<Subscription> get subscriptions => List.unmodifiable(_subscriptions);
+  List<DownloadTask> get tasks => List.unmodifiable(_tasks);
+  String? get token => _token;
+  bool get loading => _loading;
+  bool get tasksLoading => _tasksLoading;
+  String get ghdPath => _ghdPath;
+  String get downloadDir => _downloadDir;
+
+  /// 下载器路径与保存目录是否都已配置。
+  bool get downloaderConfigured =>
+      _ghdPath.trim().isNotEmpty && _downloadDir.trim().isNotEmpty;
+
+  /// 未配置时返回提示文案，已配置返回 null。
+  String? get downloaderConfigError {
+    final pathMissing = _ghdPath.trim().isEmpty;
+    final dirMissing = _downloadDir.trim().isEmpty;
+    if (pathMissing && dirMissing) {
+      return '请先在设置中配置下载器路径与下载保存目录';
+    }
+    if (pathMissing) return '请先在设置中配置 ghd 下载器路径';
+    if (dirMissing) return '请先在设置中配置下载保存目录';
+    return null;
+  }
+
+  bool get autoCheck => _autoCheck;
+  String get sortMode => _sortMode;
+  bool get autostart => _autostart;
+  int get checkIntervalMinutes => _checkIntervalMinutes;
+  bool get notifyEnabled => _notifyEnabled;
+
+  /// 按当前排序模式返回展示列表：时间序（updated_at 倒序）或自定义顺序。
+  List<Subscription> get sortedSubscriptions {
+    if (_sortMode == 'custom') {
+      final byId = {for (final s in _subscriptions) s.id: s};
+      final ordered = _customOrder
+          .where(byId.containsKey)
+          .map((id) => byId[id]!)
+          .toList();
+      ordered.addAll(_subscriptions.where((s) => !_customOrder.contains(s.id)));
+      return ordered;
+    }
+    final list = List.of(_subscriptions);
+    list.sort((a, b) =>
+        _updatedAt(b).compareTo(_updatedAt(a)));
+    return list;
+  }
+
+  static DateTime _updatedAt(Subscription s) =>
+      DateTime.tryParse(s.lastAssetUpdatedAt ?? '') ?? DateTime(1970);
+
+  /// 是否还有处于下载中的任务（用于决定是否继续轮询）。
+  bool get hasActiveTasks =>
+      _tasks.any((t) => t.status == DownloadStatus.active);
+
+  Future<void> init() async {
+    _token = await _storage.getToken();
+    _ghdPath = await _storage.getGhdPath();
+    _downloadDir = await _storage.getDownloadDir();
+    _autoCheck = await _storage.getAutoCheck();
+    _sortMode = await _storage.getSortMode();
+    _customOrder = await _storage.getCustomOrder();
+    _autostart = await _storage.getAutostart();
+    _checkIntervalMinutes = await _storage.getCheckIntervalMinutes();
+    _notifyEnabled = await _storage.getNotifyEnabled();
+    _service = GithubService(token: _token);
+    _ghd = GhdService(ghdPath: _ghdPath, downloadDir: _downloadDir);
+    _subscriptions = await _storage.loadSubscriptions();
+    notifyListeners();
+
+    // 注册表自启项与本地偏好保持一致。
+    await _bridge.setAutostart(_autostart);
+
+    // 启动后自动检测订阅更新。
+    if (_autoCheck && _subscriptions.isNotEmpty) {
+      await refreshAll();
+    }
+    _firstRefresh = false;
+    _startPollTimer();
+  }
+
+  /// 取出并清空最近一次下载完成后的动作提示。
+  String? takePostMessage() {
+    final m = _lastPostMessage;
+    _lastPostMessage = null;
+    return m;
+  }
+
+  /// 校验并保存 Token；返回错误信息，null 表示成功。
+  Future<String?> saveToken(String token) async {
+    final svc = GithubService(token: token);
+    final error = await svc.validateToken(token);
+    if (error != null) return error;
+    _token = token.trim();
+    _service = GithubService(token: _token);
+    await _storage.setToken(_token!);
+    notifyListeners();
+    return null;
+  }
+
+  Future<void> clearToken() async {
+    _token = null;
+    _service = GithubService(token: null);
+    await _storage.setToken('');
+    notifyListeners();
+  }
+
+  /// 保存下载器 / 偏好设置。
+  Future<void> saveSettings({
+    required String ghdPath,
+    required String downloadDir,
+    required bool autoCheck,
+  }) async {
+    _ghdPath = ghdPath.trim();
+    _downloadDir = downloadDir.trim();
+    _autoCheck = autoCheck;
+    _ghd = GhdService(ghdPath: _ghdPath, downloadDir: _downloadDir);
+    await _storage.setGhdPath(_ghdPath);
+    await _storage.setDownloadDir(_downloadDir);
+    await _storage.setAutoCheck(_autoCheck);
+    _startPollTimer();
+    notifyListeners();
+  }
+
+  /// 开关开机自启：写本地偏好并同步注册表。
+  Future<void> setAutostart(bool value) async {
+    _autostart = value;
+    await _storage.setAutostart(value);
+    await _bridge.setAutostart(value);
+    notifyListeners();
+  }
+
+  /// 开关系统右下角 Toast 通知（应用内横幅提醒不受此开关影响）。
+  Future<void> setNotifyEnabled(bool value) async {
+    _notifyEnabled = value;
+    await _storage.setNotifyEnabled(value);
+    notifyListeners();
+  }
+
+  /// 定时检测更新间隔（分钟），0 表示关闭定时检测。
+  Future<void> setCheckIntervalMinutes(int minutes) async {
+    _checkIntervalMinutes = minutes;
+    await _storage.setCheckIntervalMinutes(minutes);
+    _startPollTimer();
+    notifyListeners();
+  }
+
+  void _startPollTimer() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!_autoCheck || _checkIntervalMinutes <= 0) return;
+    _pollTimer = Timer.periodic(
+      Duration(minutes: _checkIntervalMinutes),
+      (_) => refreshAll(),
+    );
+  }
+
+  /// 对比上一轮基线，出现新的待关注更新时弹出通知。
+  void _detectNewUpdates() {
+    final current = _subscriptions.where((s) => s.hasNew).map((s) => s.id).toSet();
+    if (!_firstRefresh) {
+      final fresh = current.difference(_updateBaseline);
+      for (final id in fresh) {
+        final sub = _subscriptions.firstWhere((e) => e.id == id);
+        if (_notifyEnabled) {
+          _notify.show(
+            '发现新版本',
+            '${sub.displayName} 已有新版本 ${sub.lastVersion ?? ''}'.trim(),
+          );
+        }
+      }
+    }
+    _updateBaseline
+      ..clear()
+      ..addAll(current);
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  /// 解析链接并实时预览匹配的附件名（多个取第一个）。
+  Future<PreviewResult> previewMatch(String sourceUrl, String pattern,
+      {required bool prerelease}) async {
+    final parsed = parseGithubUrl(sourceUrl);
+    if (parsed == null) {
+      return const PreviewResult(error: '无法解析链接，请输入 owner/repo 或完整 GitHub 链接');
+    }
+    final probe = Subscription(
+      id: 'preview',
+      sourceUrl: sourceUrl,
+      owner: parsed.owner,
+      repo: parsed.repo,
+      tag: parsed.tag,
+      pattern: pattern.trim(),
+      prerelease: prerelease,
+    );
+    try {
+      final release = await _service.fetchRelease(probe);
+      final asset = _service.pickAsset(release, pattern.trim());
+      final candidates = release.assets.map((a) => a.name).toList();
+      return PreviewResult(
+        matchedName: asset?.name,
+        candidates: candidates,
+        error: asset == null ? '未匹配到附件' : null,
+      );
+    } catch (e) {
+      return PreviewResult(error: e.toString());
+    }
+  }
+
+  /// 添加一条订阅；[sourceUrl] 为仓库 / tag 链接，[pattern] 为文件名模板。
+  /// 返回错误信息，null 表示成功。
+  Future<String?> addSubscription(
+    String sourceUrl,
+    String pattern, {
+    required PostAction postAction,
+    required String moveDir,
+    required String runArgs,
+    required bool prerelease,
+  }) async {
+    final cfgError = downloaderConfigError;
+    if (cfgError != null) return cfgError;
+    final parsed = parseGithubUrl(sourceUrl);
+    if (parsed == null) return '无法解析链接，请输入 owner/repo 或完整 GitHub 链接';
+
+    final id = '${parsed.owner}/${parsed.repo}/${parsed.tag ?? 'latest'}'
+        '_${DateTime.now().microsecondsSinceEpoch}';
+
+    final sub = Subscription(
+      id: id,
+      sourceUrl: sourceUrl.trim(),
+      owner: parsed.owner,
+      repo: parsed.repo,
+      tag: parsed.tag,
+      pattern: pattern.trim(),
+      postAction: postAction,
+      moveDir: moveDir.trim(),
+      runArgs: runArgs.trim(),
+      prerelease: prerelease,
+      status: 'idle',
+    );
+    _subscriptions = [..._subscriptions, sub];
+    _customOrder = [..._customOrder, id];
+    await _storage.setCustomOrder(_customOrder);
+    await _persist();
+    notifyListeners();
+    await refreshOne(sub);
+    return null;
+  }
+
+  /// 编辑已有订阅的链接、匹配模板与下载完成后动作。
+  Future<String?> editSubscription(
+    String id,
+    String sourceUrl,
+    String pattern, {
+    required PostAction postAction,
+    required String moveDir,
+    required String runArgs,
+    required bool prerelease,
+  }) async {
+    final parsed = parseGithubUrl(sourceUrl);
+    if (parsed == null) return '无法解析链接，请输入 owner/repo 或完整 GitHub 链接';
+    final idx = _subscriptions.indexWhere((e) => e.id == id);
+    if (idx < 0) return '订阅不存在';
+    final old = _subscriptions[idx];
+    final rebuilt = Subscription(
+      id: old.id,
+      sourceUrl: sourceUrl.trim(),
+      owner: parsed.owner,
+      repo: parsed.repo,
+      tag: parsed.tag,
+      pattern: pattern.trim(),
+      postAction: postAction,
+      moveDir: moveDir.trim(),
+      runArgs: runArgs.trim(),
+      prerelease: prerelease,
+      lastVersion: old.lastVersion,
+      lastCheckedAt: old.lastCheckedAt,
+      lastAssetName: old.lastAssetName,
+      lastAssetUrl: old.lastAssetUrl,
+      lastAssetUpdatedAt: old.lastAssetUpdatedAt,
+      lastError: old.lastError,
+      status: old.status,
+      downloadedVersion: old.downloadedVersion,
+      downloadedAssetUpdatedAt: old.downloadedAssetUpdatedAt,
+      sentTaskId: old.sentTaskId,
+    );
+    _subscriptions = [..._subscriptions]..[idx] = rebuilt;
+    await _persist();
+    notifyListeners();
+    await refreshOne(rebuilt);
+    return null;
+  }
+
+  Future<void> removeSubscription(String id) async {
+    _subscriptions = _subscriptions.where((e) => e.id != id).toList();
+    _customOrder = _customOrder.where((e) => e != id).toList();
+    await _storage.setCustomOrder(_customOrder);
+    await _persist();
+    notifyListeners();
+  }
+
+  /// 忽略当前版本：把最新版本记为已确认基线，不再显示更新红点。
+  void ignoreCurrentVersion(String id) {
+    final idx = _subscriptions.indexWhere((e) => e.id == id);
+    if (idx < 0) return;
+    final old = _subscriptions[idx];
+    final updated = old.copyWith(
+      downloadedVersion: old.lastVersion,
+      downloadedAssetUpdatedAt: old.lastAssetUpdatedAt,
+      clearSentTask: true,
+    );
+    _subscriptions = [..._subscriptions]..[idx] = updated;
+    _persist();
+    notifyListeners();
+  }
+
+  /// 切换排序模式：`time` 按更新时间，`custom` 自定义拖拽顺序。
+  Future<void> setSortMode(String mode) async {
+    _sortMode = mode == 'custom' ? 'custom' : 'time';
+    await _storage.setSortMode(_sortMode);
+    notifyListeners();
+  }
+
+  /// 自定义排序：把 [draggedId] 拖动到 [targetId] 所在位置。
+  Future<void> reorder(String draggedId, String targetId) async {
+    if (draggedId == targetId) return;
+    final order = List.of(_customOrder);
+    if (!order.contains(draggedId)) order.add(draggedId);
+    order.remove(draggedId);
+    final targetIdx = order.indexOf(targetId);
+    order.insert(targetIdx < 0 ? order.length : targetIdx, draggedId);
+    _customOrder = order;
+    await _storage.setCustomOrder(_customOrder);
+    notifyListeners();
+  }
+
+  Future<void> _persist() => _storage.saveSubscriptions(_subscriptions);
+
+  /// 刷新单条订阅：查询 Release -> 按模板匹配附件 -> 写回状态。
+  Future<void> refreshOne(Subscription sub) async {
+    _updateStatus(sub.id, status: 'loading');
+    try {
+      final release = await _service.fetchRelease(sub);
+      final asset = _service.pickAsset(release, sub.pattern);
+      final updated = sub.copyWith(
+        lastVersion: release.version,
+        lastCheckedAt: DateTime.now().toUtc().toIso8601String(),
+        lastAssetName: asset?.name,
+        lastAssetUrl: asset?.downloadUrl,
+        lastAssetUpdatedAt: asset?.updatedAt ?? release.updatedAt,
+        lastError: asset == null ? '未匹配到附件，已展示首个候选资源' : null,
+        clearError: asset != null,
+        status: 'ok',
+      );
+      _replace(updated);
+    } catch (e) {
+      _replace(sub.copyWith(status: 'error', lastError: e.toString()));
+    }
+    await _persist();
+    notifyListeners();
+  }
+
+  /// 批量刷新全部订阅。
+  Future<void> refreshAll() async {
+    _loading = true;
+    notifyListeners();
+    for (final sub in List.of(_subscriptions)) {
+      await refreshOne(sub);
+    }
+    _loading = false;
+    _detectNewUpdates();
+    notifyListeners();
+  }
+
+  /// 把订阅的命中资源发送到 Ghost Downloader 下载。
+  /// 返回错误信息，null 表示已发送。
+  Future<String?> sendToDownloader(Subscription sub) async {
+    final cfgError = downloaderConfigError;
+    if (cfgError != null) return cfgError;
+    final url = sub.lastAssetUrl;
+    if (url == null || url.isEmpty) return '当前暂无可下载的资源链接';
+    try {
+      final taskId = await _ghd.addTask(url: url, name: sub.lastAssetName);
+      final updated = sub.copyWith(sentTaskId: taskId);
+      _replace(updated);
+      await _persist();
+      notifyListeners();
+      await refreshTasks();
+      return null;
+    } on GhdException catch (e) {
+      return e.message;
+    } catch (e) {
+      return '发送失败：$e';
+    }
+  }
+
+  /// 拉取 Ghost Downloader 任务列表，并回填已完成任务的下载基线。
+  /// 后台静默刷新，不触发按钮置灰/闪烁。
+  Future<void> refreshTasks() async {
+    try {
+      _tasks = await _ghd.listTasks();
+      _tasksError = null;
+      await _markCompletedBaseline();
+    } on GhdException catch (e) {
+      _tasks = [];
+      _tasksError = e.message;
+    } catch (e) {
+      _tasks = [];
+      _tasksError = e.toString();
+    }
+    _tasksLoading = false;
+    notifyListeners();
+  }
+
+  String? get tasksError => _tasksError;
+
+  /// 已发送任务完成后，记录当前 GitHub 资源版本 / 更新时间作为红点基线，
+  /// 并按订阅配置执行下载完成后的动作。
+  Future<void> _markCompletedBaseline() async {
+    final byId = {for (final t in _tasks) t.taskId: t};
+    bool changed = false;
+    for (final sub in _subscriptions) {
+      final sentId = sub.sentTaskId;
+      if (sentId == null) continue;
+      final task = byId[sentId];
+      if (task == null) continue;
+      if (task.status == DownloadStatus.completed) {
+        final updated = sub.copyWith(
+          downloadedVersion: sub.lastVersion,
+          downloadedAssetUpdatedAt: sub.lastAssetUpdatedAt,
+          clearSentTask: true,
+        );
+        _replace(updated);
+        changed = true;
+        final msg = await _postActions.execute(updated, task);
+        if (msg.isNotEmpty) _lastPostMessage = msg;
+        if (_notifyEnabled) {
+          _notify.show('下载完成', '${updated.displayName} 已下载完成');
+        }
+      } else if (task.status == DownloadStatus.failed) {
+        final updated = sub.copyWith(clearSentTask: true);
+        _replace(updated);
+        changed = true;
+      }
+    }
+    if (changed) {
+      await _persist();
+      notifyListeners();
+    }
+  }
+
+  Future<void> pauseTask(String id) async {
+    await _ghd.pause(id);
+    await refreshTasks();
+  }
+
+  Future<void> startTask(String id) async {
+    await _ghd.start(id);
+    await refreshTasks();
+  }
+
+  Future<void> removeTask(String id) async {
+    await _ghd.remove(id);
+    await refreshTasks();
+  }
+
+  /// 直接打开已下载的文件。返回错误信息，null 表示成功。
+  Future<String?> openTaskFile(DownloadTask task) async {
+    final path = task.fullPath;
+    if (path == null || !File(path).existsSync()) return '找不到已下载文件';
+    if (path.toLowerCase().endsWith('.exe')) {
+      await Process.start(path, const []);
+    } else {
+      await Process.run('explorer', [path]);
+    }
+    return null;
+  }
+
+  /// 在资源管理器中打开文件所在目录，并选中已下载文件。返回错误信息，null 表示成功。
+  Future<String?> openTaskFolder(DownloadTask task) async {
+    final path = task.fullPath;
+    if (path != null && File(path).existsSync()) {
+      await Process.run('explorer', ['/select,$path']);
+      return null;
+    }
+    final dir = task.outputFolder ?? '';
+    if (dir.isEmpty) return '找不到下载目录';
+    await Process.run('explorer', [dir]);
+    return null;
+  }
+
+  void _updateStatus(String id, {required String status}) {
+    _subscriptions = _subscriptions
+        .map((e) => e.id == id ? e.copyWith(status: status) : e)
+        .toList();
+  }
+
+  void _replace(Subscription updated) {
+    _subscriptions = _subscriptions
+        .map((e) => e.id == updated.id ? updated : e)
+        .toList();
+  }
+}
