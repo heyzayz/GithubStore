@@ -22,6 +22,30 @@ class ReleaseResult {
   });
 }
 
+/// 计算卡片「最新」处应展示的更新时间：
+/// - 普通 Release：取 GitHub 页面显示的发布时间 `published_at`（发布后编辑说明会改 `updated_at`，不能当更新时间）；
+/// - 滚动 Tag（如 `pre-release`，`published_at` 远早于资源上传时间）：取附件更新时间与 Release `updated_at` 中较晚者。
+String? resolveReleaseDisplayTime(ReleaseResult release, GithubAsset? asset) {
+  final pub = DateTime.tryParse(release.publishedAt ?? '');
+  final assetT = DateTime.tryParse(asset?.updatedAt ?? '');
+  final upd = DateTime.tryParse(release.updatedAt ?? '');
+  if (pub != null && (assetT == null || !pub.isBefore(assetT))) {
+    return release.publishedAt;
+  }
+  final candidates = <DateTime>[
+    if (assetT != null) assetT,
+    if (upd != null) upd,
+  ];
+  if (candidates.isEmpty) {
+    return release.publishedAt ?? asset?.updatedAt ?? release.updatedAt;
+  }
+  candidates.sort();
+  final latest = candidates.last;
+  if (assetT != null && latest == assetT) return asset?.updatedAt;
+  if (upd != null && latest == upd) return release.updatedAt;
+  return release.publishedAt ?? asset?.updatedAt ?? release.updatedAt;
+}
+
 /// 调用 GitHub REST API 查询 Release 与附件。
 class GithubService {
   static const _apiHost = 'api.github.com';

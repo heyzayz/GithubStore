@@ -108,7 +108,8 @@ class AppState extends ChangeNotifier {
   }
 
   static DateTime _updatedAt(Subscription s) =>
-      DateTime.tryParse(s.lastAssetUpdatedAt ?? '') ?? DateTime(1970);
+      DateTime.tryParse(s.lastReleaseTime ?? s.lastAssetUpdatedAt ?? '') ??
+      DateTime(1970);
 
   /// 是否还有处于下载中的任务（用于决定是否继续轮询）。
   bool get hasActiveTasks =>
@@ -343,6 +344,7 @@ class AppState extends ChangeNotifier {
       lastAssetName: old.lastAssetName,
       lastAssetUrl: old.lastAssetUrl,
       lastAssetUpdatedAt: old.lastAssetUpdatedAt,
+      lastReleaseTime: old.lastReleaseTime,
       lastError: old.lastError,
       status: old.status,
       downloadedVersion: old.downloadedVersion,
@@ -407,17 +409,17 @@ class AppState extends ChangeNotifier {
     try {
       final release = await _service.fetchRelease(sub);
       final asset = _service.pickAsset(release, sub.pattern);
-      // 最新时间取附件更新时间与 Release 更新时间中较晚者：
-      // 像 pre-release 这类滚动 Tag 每次构建可能只改 Release 更新时间/说明，附件时间不一定变。
-      final latestTime = _laterIso(asset?.updatedAt, release.updatedAt) ??
-          release.publishedAt ??
-          asset?.updatedAt;
+      // 更新检测用附件更新时间（与已下载基线同一口径）；
+      // 卡片展示时间用 GitHub 页面的发布时间（滚动 Tag 则取较晚的更新时间）。
+      final assetTime = asset?.updatedAt ?? release.updatedAt;
+      final displayTime = resolveReleaseDisplayTime(release, asset) ?? assetTime;
       final updated = sub.copyWith(
         lastVersion: release.version,
         lastCheckedAt: DateTime.now().toUtc().toIso8601String(),
         lastAssetName: asset?.name,
         lastAssetUrl: asset?.downloadUrl,
-        lastAssetUpdatedAt: latestTime,
+        lastAssetUpdatedAt: assetTime,
+        lastReleaseTime: displayTime,
         lastError: asset == null ? '未匹配到附件，已展示首个候选资源' : null,
         clearError: asset != null,
         status: 'ok',
@@ -428,16 +430,6 @@ class AppState extends ChangeNotifier {
     }
     await _persist();
     notifyListeners();
-  }
-
-  /// 返回两个 ISO 时间字符串中较晚的一个；无法解析时回退到非空值。
-  static String? _laterIso(String? a, String? b) {
-    final da = DateTime.tryParse(a ?? '');
-    final db = DateTime.tryParse(b ?? '');
-    if (da == null && db == null) return null;
-    if (da == null) return b;
-    if (db == null) return a;
-    return db.isAfter(da) ? b : a;
   }
 
   /// 批量刷新全部订阅。

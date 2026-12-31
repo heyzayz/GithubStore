@@ -113,7 +113,7 @@ class AppCard extends StatelessWidget {
                 child: _versionBlock(
                   label: '最新',
                   version: sub.lastVersion,
-                  time: sub.lastAssetUpdatedAt,
+                  time: sub.lastReleaseTime ?? sub.lastAssetUpdatedAt,
                   color: latestColor,
                 ),
               ),

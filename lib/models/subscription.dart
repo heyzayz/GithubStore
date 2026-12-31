@@ -78,8 +78,12 @@ class Subscription {
   /// 最近命中附件的下载链接。
   final String? lastAssetUrl;
 
-  /// 最近命中附件的更新时间（UTC ISO）。
+  /// 最近命中附件的更新时间（UTC ISO）。用于更新检测（与已下载基线比较）。
   final String? lastAssetUpdatedAt;
+
+  /// 卡片「最新」处展示的更新时间（UTC ISO）：
+  /// 普通发布取 Release 发布时间，滚动 Tag 取附件 / Release 更新时间中较晚者。
+  final String? lastReleaseTime;
 
   /// 最近一次查询错误信息。
   final String? lastError;
@@ -112,6 +116,7 @@ class Subscription {
     this.lastAssetName,
     this.lastAssetUrl,
     this.lastAssetUpdatedAt,
+    this.lastReleaseTime,
     this.lastError,
     this.status = 'idle',
     this.downloadedVersion,
@@ -158,6 +163,7 @@ class Subscription {
     String? lastAssetName,
     String? lastAssetUrl,
     String? lastAssetUpdatedAt,
+    String? lastReleaseTime,
     String? lastError,
     bool clearError = false,
     String? status,
@@ -186,6 +192,7 @@ class Subscription {
       lastAssetName: lastAssetName ?? this.lastAssetName,
       lastAssetUrl: lastAssetUrl ?? this.lastAssetUrl,
       lastAssetUpdatedAt: lastAssetUpdatedAt ?? this.lastAssetUpdatedAt,
+      lastReleaseTime: lastReleaseTime ?? this.lastReleaseTime,
       lastError: clearError ? null : (lastError ?? this.lastError),
       status: status ?? this.status,
       downloadedVersion: downloadedVersion ?? this.downloadedVersion,
@@ -211,6 +218,7 @@ class Subscription {
         lastAssetName: json['last_asset_name'],
         lastAssetUrl: json['last_asset_url'],
         lastAssetUpdatedAt: json['last_asset_updated_at'],
+        lastReleaseTime: json['last_release_time'],
         lastError: json['last_error'],
         status: json['status'] ?? 'idle',
         downloadedVersion: json['downloaded_version'],
@@ -234,6 +242,7 @@ class Subscription {
         'last_asset_name': lastAssetName,
         'last_asset_url': lastAssetUrl,
         'last_asset_updated_at': lastAssetUpdatedAt,
+        'last_release_time': lastReleaseTime,
         'last_error': lastError,
         'status': status,
         'downloaded_version': downloadedVersion,
