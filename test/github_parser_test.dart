@@ -106,13 +106,26 @@ void main() {
       expect(hit, isNull);
     });
 
-    test('模板写了片段时按包含匹配', () {
+    test('严格整名匹配：片段不会匹配到更长的文件名', () {
       final hit = matchAssetName(
         assetNames: assets,
         pattern: 'x64-setup',
         version: '2.1.0',
       );
-      expect(hit, 'Clash.Nyanpasu_2.1.0_x64-setup.exe');
+      expect(hit, isNull);
+    });
+
+    test('严格整名匹配：模板文件不存在时返回 null（不会回退选 similar 包）', () {
+      final clashAssets = [
+        'Clash.Nyanpasu_2.1.0_fixed-webview-x64-setup.exe',
+        'Clash.Nyanpasu_2.1.0_arm64-setup.exe',
+      ];
+      final hit = matchAssetName(
+        assetNames: clashAssets,
+        pattern: 'Clash.Nyanpasu_2.1.0_x64-setup.exe',
+        version: 'pre-release',
+      );
+      expect(hit, isNull);
     });
 
     test('模板与任何附件都不匹配时返回 null', () {
@@ -142,26 +155,30 @@ void main() {
       ],
     );
 
-    test('模板匹配成功时直接用匹配结果', () {
+    test('模板匹配成功返回对应附件', () {
       final a = pickAssetForSubscription(
-          release, 'BiliSail-{version}-windows-x64.exe', null);
+          release, 'BiliSail-{version}-windows-x64.exe');
       expect(a?.name, 'BiliSail-1.3.4+7-windows-x64.exe');
     });
 
-    test('模板匹配失败时不选中任何附件', () {
-      final a = pickAssetForSubscription(release, 'not-exist-{version}.exe', null);
+    test('模板匹配失败返回 null，即使存在相似文件名', () {
+      final clash = ReleaseResult(
+        version: 'pre-release',
+        assets: const [
+          GithubAsset(
+            id: '9',
+            name: 'Clash.Nyanpasu_2.1.0_fixed-webview-x64-setup.exe',
+            downloadUrl: 'https://example.com/fixed.exe',
+          ),
+        ],
+      );
+      final a = pickAssetForSubscription(
+          clash, 'Clash.Nyanpasu_2.1.0_x64-setup.exe');
       expect(a, isNull);
     });
 
-    test('手动选中的文件名优先于模板', () {
-      final a = pickAssetForSubscription(
-          release, 'BiliSail-{version}-windows-x64.exe', 'BiliSail-1.3.4+7-windows-arm64.exe');
-      expect(a?.name, 'BiliSail-1.3.4+7-windows-arm64.exe');
-    });
-
-    test('手动选中的文件在当前 Release 中不存在时回退按模板匹配', () {
-      final a = pickAssetForSubscription(
-          release, 'BiliSail-{version}-windows-x64.exe', 'old-name.exe');
+    test('空模板时自动选 Windows 安装包', () {
+      final a = pickAssetForSubscription(release, '');
       expect(a?.name, 'BiliSail-1.3.4+7-windows-x64.exe');
     });
   });

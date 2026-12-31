@@ -85,12 +85,13 @@ String? _archHint(String pattern) {
 
 /// 在候选附件名中按模板 / 全名匹配最佳附件名。
 ///
-/// 匹配优先级：
+/// 匹配规则：
 /// 1. 模板为空：回退到平台关键词过滤，并按架构提示优先选 x64 安装包；
-/// 2. 模板含 `{version}`：精确匹配替换后的文件名（容忍版本前导 v）；
-/// 3. 模板为完整文件名 / 片段：先精确匹配，其次包含匹配。
+/// 2. 模板含 `{version}`：把占位符替换为实际版本后，整名精确匹配（容忍版本前导 v）；
+/// 3. 模板为完整文件名：整名精确匹配（忽略大小写）。
 ///
-/// 模板已填写但匹配不上时返回 null（不再兜底挑别的架构 / 别的包），由用户手动选择。
+/// 严格匹配：模板已填写但 Release 里没有同名附件时返回 null，
+/// 不做「包含片段」或「换一个包」的兜底，避免下错文件。
 String? matchAssetName({
   required List<String> assetNames,
   required String pattern,
@@ -105,18 +106,9 @@ String? matchAssetName({
   }
 
   final regex = _buildPatternRegex(trimmed, version);
-
   if (regex != null) {
     for (final name in assetNames) {
       if (regex.hasMatch(name)) return name;
-    }
-  }
-
-  // 模板写了片段时再做包含匹配（含 {version} 占位符的模板不做片段包含）。
-  final fragment = trimmed.toLowerCase();
-  if (!fragment.contains('{version}')) {
-    for (final name in assetNames) {
-      if (name.toLowerCase().contains(fragment)) return name;
     }
   }
 

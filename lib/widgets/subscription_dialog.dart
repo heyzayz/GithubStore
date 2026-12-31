@@ -14,7 +14,7 @@ import '../theme.dart';
 /// - 模板匹配不上：不自动选中任何附件，用户在名称列表中点击手动选中即可。
 /// - 文件名匹配模板修改后，在输入框失去焦点（鼠标离开 / 点击其它地方）时才重新刷新。
 ///
-/// 提交时返回 `(url, pattern, action, moveDir, runArgs, prerelease, selectedAssetName)`；取消返回 null。
+/// 提交时返回 `(url, pattern, action, moveDir, runArgs, prerelease)`；取消返回 null。
 class SubscriptionDialog extends StatefulWidget {
   final Subscription? initial;
   const SubscriptionDialog({super.key, this.initial});
@@ -35,8 +35,6 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
   bool _previewing = false;
   String? _urlError;
   String? _selectedName;
-  String? _previewKey;
-  bool _appliedInitialManual = false;
   List<String> _candidates = [];
   String? _previewError;
   bool _previewDone = false;
@@ -60,7 +58,6 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
     _argsCtrl = TextEditingController(text: widget.initial?.runArgs ?? '');
     _action = widget.initial?.postAction ?? PostAction.none;
     _prerelease = widget.initial?.prerelease ?? false;
-    _selectedName = widget.initial?.selectedAssetName;
     _urlCtrl.addListener(_schedulePreview);
     // 文件名匹配模板：不在输入时刷新，失去焦点（鼠标离开）后再刷新。
     _patternFocus.addListener(_onPatternFocusChanged);
@@ -86,9 +83,6 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
     }
   }
 
-  String _previewKeyOf(String url, String pattern) =>
-      '$url|$pattern|$_prerelease';
-
   void _schedulePreview() {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 350), _runPreview);
@@ -103,7 +97,6 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
         _previewing = false;
         _previewDone = false;
         _selectedName = null;
-        _previewKey = null;
         _candidates = [];
         _previewError = null;
       });
@@ -116,22 +109,12 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
     final state = context.read<AppState>();
     final result = await state.previewMatch(url, pattern, prerelease: _prerelease);
     if (!mounted) return;
-    final initialManual = widget.initial?.selectedAssetName;
     setState(() {
       _previewing = false;
       _previewDone = true;
       _candidates = result.candidates;
       _previewError = result.error;
-      _previewKey = _previewKeyOf(url, pattern);
-      if (!_appliedInitialManual &&
-          initialManual != null &&
-          initialManual.isNotEmpty &&
-          result.candidates.contains(initialManual)) {
-        _selectedName = initialManual;
-      } else {
-        _selectedName = result.matchedName;
-      }
-      _appliedInitialManual = true;
+      _selectedName = result.matchedName;
     });
   }
 
@@ -148,7 +131,8 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
             children: [
               const Text(
                 '支持仓库链接、releases 页面或固定 Tag 链接；'
-                '模板留空时自动按 Windows 资源匹配，填写了模板但匹配不上时不会自动选中，请在下方名称列表中手动选择。',
+                '严格按文件名模板整名匹配，模板留空时自动按 Windows 资源匹配；'
+                '匹配不上时不会自动选中，点击下方列表中的文件名会把完整文件名填入模板。',
                 style: TextStyle(color: Color(0xFF6B7280), fontSize: 13),
               ),
               const SizedBox(height: 16),
@@ -299,7 +283,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
             const Padding(
               padding: EdgeInsets.only(bottom: 6),
               child: Text(
-                '未匹配到附件，请在下方名称列表中手动选择一个文件名',
+                '未匹配到附件：点击下方文件名可把完整文件名填入模板',
                 style: TextStyle(color: Colors.redAccent, fontSize: 12),
               ),
             ),
@@ -313,11 +297,19 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
             _assetRow(
               name: name,
               selected: name == selected,
-              onTap: () => setState(() => _selectedName = name),
+              onTap: () => _selectName(name),
             ),
         ],
       ),
     );
+  }
+
+  /// 点击名称列表：把完整文件名填入模板并选中（严格整名匹配，保存后即按该模板匹配）。
+  void _selectName(String name) {
+    setState(() {
+      _selectedName = name;
+      _patternCtrl.text = name;
+    });
   }
 
   Widget _assetRow({
@@ -402,10 +394,8 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
     setState(() => _urlError = null);
 
     // 如果链接 / 模板 / 通道在预览之后又被改过（例如改完模板没等刷新就点按钮），
-    // 不沿用旧的手动选中项，让保存后的查询按新条件重新匹配。
+    // 让保存后的查询按新条件重新匹配。
     final pattern = _patternCtrl.text.trim();
-    final key = _previewKeyOf(url, pattern);
-    final selectedName = _previewKey == key ? _selectedName : null;
 
     Navigator.of(context).pop((
       url: url,
@@ -414,7 +404,6 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
       moveDir: _moveDirCtrl.text.trim(),
       runArgs: _argsCtrl.text.trim(),
       prerelease: _prerelease,
-      selectedAssetName: selectedName,
     ));
   }
 }

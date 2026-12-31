@@ -402,7 +402,6 @@ class AppState extends ChangeNotifier {
     required String moveDir,
     required String runArgs,
     required bool prerelease,
-    String? selectedAssetName,
   }) async {
     final cfgError = downloaderConfigError;
     if (cfgError != null) return cfgError;
@@ -411,7 +410,6 @@ class AppState extends ChangeNotifier {
 
     final id = '${parsed.owner}/${parsed.repo}/${parsed.tag ?? 'latest'}'
         '_${DateTime.now().microsecondsSinceEpoch}';
-    final manual = selectedAssetName?.trim();
 
     final sub = Subscription(
       id: id,
@@ -424,8 +422,6 @@ class AppState extends ChangeNotifier {
       moveDir: moveDir.trim(),
       runArgs: runArgs.trim(),
       prerelease: prerelease,
-      selectedAssetName:
-          (manual == null || manual.isEmpty) ? null : manual,
       status: 'idle',
     );
     _subscriptions = [..._subscriptions, sub];
@@ -446,14 +442,12 @@ class AppState extends ChangeNotifier {
     required String moveDir,
     required String runArgs,
     required bool prerelease,
-    String? selectedAssetName,
   }) async {
     final parsed = parseGithubUrl(sourceUrl);
     if (parsed == null) return '无法解析链接，请输入 owner/repo 或完整 GitHub 链接';
     final idx = _subscriptions.indexWhere((e) => e.id == id);
     if (idx < 0) return '订阅不存在';
     final old = _subscriptions[idx];
-    final manual = selectedAssetName?.trim();
     final rebuilt = Subscription(
       id: old.id,
       sourceUrl: sourceUrl.trim(),
@@ -465,8 +459,6 @@ class AppState extends ChangeNotifier {
       moveDir: moveDir.trim(),
       runArgs: runArgs.trim(),
       prerelease: prerelease,
-      selectedAssetName:
-          (manual == null || manual.isEmpty) ? null : manual,
       lastVersion: old.lastVersion,
       lastCheckedAt: old.lastCheckedAt,
       lastAssetName: old.lastAssetName,
@@ -536,8 +528,7 @@ class AppState extends ChangeNotifier {
     _updateStatus(sub.id, status: 'loading');
     try {
       final release = await _service.fetchRelease(sub);
-      final asset = pickAssetForSubscription(
-          release, sub.pattern, sub.selectedAssetName);
+      final asset = pickAssetForSubscription(release, sub.pattern);
       // 更新检测用附件更新时间（与已下载基线同一口径）；
       // 卡片展示时间用 GitHub 页面的发布时间（滚动 Tag 则取较晚的更新时间）。
       final assetTime = asset?.updatedAt ?? release.updatedAt;
@@ -550,7 +541,9 @@ class AppState extends ChangeNotifier {
         lastAssetUrl: asset?.downloadUrl,
         lastAssetUpdatedAt: assetTime,
         lastReleaseTime: displayTime,
-        lastError: matched ? null : '未匹配到附件，请编辑订阅在名称列表中手动选择文件名',
+        lastError: matched
+            ? null
+            : '未匹配到附件：模板「${sub.pattern}」在版本 ${release.version} 中没有同名文件，请编辑订阅修改模板',
         clearError: matched,
         // 匹配失败时清空旧附件，卡片不选中任何资源，避免误下载旧链接。
         clearAsset: !matched,
@@ -603,9 +596,8 @@ class AppState extends ChangeNotifier {
       return '查询最新版本失败，无法下载：$e';
     }
 
-    // 2. 按模板（或手动选中的文件名）重新匹配附件。
-    final asset = pickAssetForSubscription(
-        release, current.pattern, current.selectedAssetName);
+    // 2. 严格按文件名模板重新匹配附件。
+    final asset = pickAssetForSubscription(release, current.pattern);
     final assetTime = asset?.updatedAt ?? release.updatedAt;
     final displayTime = resolveReleaseDisplayTime(release, asset) ?? assetTime;
 
