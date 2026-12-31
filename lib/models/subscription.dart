@@ -122,16 +122,35 @@ class Subscription {
   ReleaseMode get mode =>
       tag != null && tag!.isNotEmpty ? ReleaseMode.tag : ReleaseMode.latest;
 
+  /// 解析 ISO 时间字符串为 UTC DateTime，失败返回 null。
+  static DateTime? _parseUtc(String? iso) {
+    if (iso == null) return null;
+    final s = iso.trim();
+    if (s.isEmpty) return null;
+    return DateTime.tryParse(s)?.toUtc();
+  }
+
+  /// 当前最新资源时间是否晚于上次已下载基线时间。
+  /// 用于滚动 Tag（如 pre-release / latest）只刷新构建、版本号不变的场景。
+  bool get _latestTimeNewer {
+    final latest = _parseUtc(lastAssetUpdatedAt);
+    final base = _parseUtc(downloadedAssetUpdatedAt);
+    if (latest == null || base == null) return false;
+    return latest.isAfter(base);
+  }
+
   /// 相对已下载基线，当前是否有新的版本更新（用于最新版本标红）。
   bool get hasUpdate =>
       downloadedVersion != null &&
       lastVersion != null &&
-      lastVersion != downloadedVersion;
+      (lastVersion != downloadedVersion || _latestTimeNewer);
 
-  /// 是否需要展示红点：从未下载过，或已下载基线之后又有新版本。
+  /// 是否需要展示红点：从未下载过，或已下载基线之后又有新版本（版本号或更新时间变化）。
   bool get hasNew =>
       lastVersion != null &&
-      (downloadedVersion == null || downloadedVersion != lastVersion);
+      (downloadedVersion == null ||
+          downloadedVersion != lastVersion ||
+          _latestTimeNewer);
 
   Subscription copyWith({
     String? lastVersion,

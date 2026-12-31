@@ -407,12 +407,17 @@ class AppState extends ChangeNotifier {
     try {
       final release = await _service.fetchRelease(sub);
       final asset = _service.pickAsset(release, sub.pattern);
+      // 最新时间取附件更新时间与 Release 更新时间中较晚者：
+      // 像 pre-release 这类滚动 Tag 每次构建可能只改 Release 更新时间/说明，附件时间不一定变。
+      final latestTime = _laterIso(asset?.updatedAt, release.updatedAt) ??
+          release.publishedAt ??
+          asset?.updatedAt;
       final updated = sub.copyWith(
         lastVersion: release.version,
         lastCheckedAt: DateTime.now().toUtc().toIso8601String(),
         lastAssetName: asset?.name,
         lastAssetUrl: asset?.downloadUrl,
-        lastAssetUpdatedAt: asset?.updatedAt ?? release.updatedAt,
+        lastAssetUpdatedAt: latestTime,
         lastError: asset == null ? '未匹配到附件，已展示首个候选资源' : null,
         clearError: asset != null,
         status: 'ok',
@@ -423,6 +428,16 @@ class AppState extends ChangeNotifier {
     }
     await _persist();
     notifyListeners();
+  }
+
+  /// 返回两个 ISO 时间字符串中较晚的一个；无法解析时回退到非空值。
+  static String? _laterIso(String? a, String? b) {
+    final da = DateTime.tryParse(a ?? '');
+    final db = DateTime.tryParse(b ?? '');
+    if (da == null && db == null) return null;
+    if (da == null) return b;
+    if (db == null) return a;
+    return db.isAfter(da) ? b : a;
   }
 
   /// 批量刷新全部订阅。
