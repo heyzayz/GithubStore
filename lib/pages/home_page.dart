@@ -98,11 +98,16 @@ class _HomePageState extends State<HomePage> {
           Container(
             width: 42,
             height: 42,
+            clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
-              color: AppTheme.primary,
+              color: Colors.white,
               borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppTheme.border),
             ),
-            child: const Icon(Icons.store, color: Colors.white),
+            child: Image.asset(
+              'assets/icons/tray_icon.png',
+              fit: BoxFit.cover,
+            ),
           ),
           const SizedBox(width: 12),
           const Column(
