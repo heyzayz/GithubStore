@@ -51,48 +51,60 @@ class AccelTestResult {
 class AccelService {
   static const int defaultMaxBytes = 1024 * 1024; // 1 MB
 
+  /// 单个加速源测速总超时时间。
+  static const Duration testTimeout = Duration(seconds: 20);
+
   static Future<AccelTestResult> test(
     String template, {
     String testUrl = accelTestUrl,
     int maxBytes = defaultMaxBytes,
-    Duration connectTimeout = const Duration(seconds: 6),
-    Duration responseTimeout = const Duration(seconds: 10),
+    Duration timeout = testTimeout,
   }) async {
-    final sw = Stopwatch()..start();
     final client = HttpClient()
-      ..connectionTimeout = connectTimeout
+      ..connectionTimeout = timeout
       ..userAgent = 'GithubStore/1.0';
     try {
-      final url = buildAccelUrl(template, testUrl);
-      final uri = Uri.tryParse(url);
-      if (uri == null || !uri.hasScheme) {
-        return const AccelTestResult.failed('加速源格式无效');
-      }
-      final req = await client
-          .getUrl(uri)
-          .timeout(connectTimeout + responseTimeout);
-      req.followRedirects = true;
-      req.maxRedirects = 5;
-      final resp = await req.close().timeout(responseTimeout);
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        await resp.drain<void>().catchError((_) {});
-        return AccelTestResult.failed('HTTP ${resp.statusCode}');
-      }
-      var bytes = 0;
-      await for (final chunk in resp.timeout(responseTimeout)) {
-        bytes += chunk.length;
-        if (bytes >= maxBytes) break;
-      }
-      sw.stop();
-      if (bytes <= 0) {
-        return AccelTestResult(elapsedMs: sw.elapsedMilliseconds, bytes: 0, error: '无数据返回');
-      }
-      return AccelTestResult(elapsedMs: sw.elapsedMilliseconds, bytes: bytes);
+      return await _run(client, template, testUrl, maxBytes, timeout)
+          .timeout(timeout, onTimeout: () => const AccelTestResult.failed('测速超时（20 秒）'));
     } catch (e) {
       return AccelTestResult.failed(_shortError(e));
     } finally {
       client.close(force: true);
     }
+  }
+
+  static Future<AccelTestResult> _run(
+    HttpClient client,
+    String template,
+    String testUrl,
+    int maxBytes,
+    Duration timeout,
+  ) async {
+    final sw = Stopwatch()..start();
+    final url = buildAccelUrl(template, testUrl);
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) {
+      return const AccelTestResult.failed('加速源格式无效');
+    }
+    final req = await client.getUrl(uri).timeout(timeout);
+    req.followRedirects = true;
+    req.maxRedirects = 5;
+    final resp = await req.close().timeout(timeout);
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      await resp.drain<void>().catchError((_) {});
+      return AccelTestResult.failed('HTTP ${resp.statusCode}');
+    }
+    var bytes = 0;
+    await for (final chunk in resp.timeout(timeout)) {
+      bytes += chunk.length;
+      if (bytes >= maxBytes) break;
+    }
+    sw.stop();
+    if (bytes <= 0) {
+      return AccelTestResult(
+          elapsedMs: sw.elapsedMilliseconds, bytes: 0, error: '无数据返回');
+    }
+    return AccelTestResult(elapsedMs: sw.elapsedMilliseconds, bytes: bytes);
   }
 
   static String _shortError(Object e) {

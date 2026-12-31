@@ -35,10 +35,14 @@ void main() {
     );
   });
 
-  test('加速源开关与当前选中源生效', () {
+  test('加速源默认关闭，关闭时使用原始链接', () {
     final state = AppState();
-    expect(state.accelEnabled, isTrue);
+    expect(state.accelEnabled, isFalse);
     expect(state.activeAccelSource, defaultAccelSources.first);
-    expect(state.resolveDownloadUrl(original), 'https://gh-proxy.com/$original');
+    expect(state.resolveDownloadUrl(original), original);
+  });
+
+  test('测速默认 20 秒超时', () {
+    expect(AccelService.testTimeout, const Duration(seconds: 20));
   });
 }

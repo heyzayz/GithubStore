@@ -144,7 +144,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     const SizedBox(width: 10),
                     const Expanded(
                       child: Text(
-                        '使用真实 GitHub 发布附件测速，完成后自动选中速度最快的加速源',
+                        '使用真实 GitHub 发布附件测速（单源 20 秒超时），完成后自动选中速度最快的加速源',
                         style: TextStyle(
                           fontSize: 11,
                           color: AppTheme.textSecondary,

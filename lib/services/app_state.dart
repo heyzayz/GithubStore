@@ -45,15 +45,15 @@ class AppState extends ChangeNotifier {
   String? _tasksError;
   String? _lastPostMessage;
 
-  bool _autostart = false;
+  bool _autostart = true;
   int _checkIntervalMinutes = 60;
   bool _notifyEnabled = true;
   Timer? _pollTimer;
   final Set<String> _updateBaseline = {};
   bool _firstRefresh = true;
 
-  // 下载加速源
-  bool _accelEnabled = true;
+  // 下载加速源（默认关闭，由用户在设置中开启）
+  bool _accelEnabled = false;
   List<String> _customAccelSources = [];
   String _activeAccelSource = defaultAccelSources.first;
   bool _accelTesting = false;

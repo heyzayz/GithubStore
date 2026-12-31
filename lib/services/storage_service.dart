@@ -107,7 +107,7 @@ class StorageService {
 
   Future<bool> getAutostart() async {
     await _ensureLoaded();
-    return _data['autostart'] as bool? ?? false;
+    return _data['autostart'] as bool? ?? true;
   }
 
   Future<void> setAutostart(bool value) async {
@@ -142,10 +142,10 @@ class StorageService {
     await _persist();
   }
 
-  /// 是否启用下载加速源（默认开启）。
+  /// 是否启用下载加速源（默认关闭）。
   Future<bool> getAccelEnabled() async {
     await _ensureLoaded();
-    return _data['accel_enabled'] as bool? ?? true;
+    return _data['accel_enabled'] as bool? ?? false;
   }
 
   Future<void> setAccelEnabled(bool value) async {
