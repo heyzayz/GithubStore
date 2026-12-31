@@ -577,20 +577,74 @@ class AppState extends ChangeNotifier {
   }
 
   /// 把订阅的命中资源发送到 Ghost Downloader 下载。
+  /// 每次点击下载都会重新查询最新 Release 并按文件名模板重新匹配附件；
+  /// 匹配不到附件时直接返回错误，不会下载旧链接。
   /// 返回错误信息，null 表示已发送。
   Future<String?> sendToDownloader(Subscription sub) async {
     final cfgError = downloaderConfigError;
     if (cfgError != null) return cfgError;
-    final rawUrl = sub.lastAssetUrl;
-    if (rawUrl == null || rawUrl.isEmpty) {
-      return sub.lastError != null && sub.lastError!.contains('未匹配')
-          ? '未匹配到附件，请先编辑订阅，在名称列表中手动选择文件名'
-          : '当前暂无可下载的资源链接';
-    }
-    final url = resolveDownloadUrl(rawUrl);
+    final current = _subscriptions.firstWhere(
+      (e) => e.id == sub.id,
+      orElse: () => sub,
+    );
+
+    // 1. 每次下载前重新查询最新 Release。
+    final ReleaseResult release;
     try {
-      final taskId = await _ghd.addTask(url: url, name: sub.lastAssetName);
-      final updated = sub.copyWith(sentTaskId: taskId);
+      release = await _service.fetchRelease(current);
+    } catch (e) {
+      final failed = current.copyWith(
+        status: 'error',
+        lastError: '下载前查询 Release 失败：$e',
+      );
+      _replace(failed);
+      await _persist();
+      notifyListeners();
+      return '查询最新版本失败，无法下载：$e';
+    }
+
+    // 2. 按模板（或手动选中的文件名）重新匹配附件。
+    final asset = pickAssetForSubscription(
+        release, current.pattern, current.selectedAssetName);
+    final assetTime = asset?.updatedAt ?? release.updatedAt;
+    final displayTime = resolveReleaseDisplayTime(release, asset) ?? assetTime;
+
+    if (asset == null || asset.downloadUrl == null || asset.downloadUrl!.isEmpty) {
+      final failed = current.copyWith(
+        lastVersion: release.version,
+        lastCheckedAt: DateTime.now().toUtc().toIso8601String(),
+        lastAssetUpdatedAt: assetTime,
+        lastReleaseTime: displayTime,
+        clearAsset: true,
+        status: 'error',
+        lastError: '未匹配到附件：模板「${current.pattern}」在版本 ${release.version} 中没有可下载的文件',
+      );
+      _replace(failed);
+      await _persist();
+      notifyListeners();
+      return '文件名匹配失败：版本 ${release.version} 中没有匹配「${current.pattern}」的附件，请编辑订阅修改模板或手动选择文件名';
+    }
+
+    // 3. 写回最新匹配结果（卡片上的版本、资源、时间同步更新）。
+    final matched = current.copyWith(
+      lastVersion: release.version,
+      lastCheckedAt: DateTime.now().toUtc().toIso8601String(),
+      lastAssetName: asset.name,
+      lastAssetUrl: asset.downloadUrl,
+      lastAssetUpdatedAt: assetTime,
+      lastReleaseTime: displayTime,
+      status: 'ok',
+      clearError: true,
+    );
+    _replace(matched);
+    await _persist();
+    notifyListeners();
+
+    // 4. 发送到 ghd 下载。
+    final url = resolveDownloadUrl(asset.downloadUrl!);
+    try {
+      final taskId = await _ghd.addTask(url: url, name: asset.name);
+      final updated = matched.copyWith(sentTaskId: taskId);
       _replace(updated);
       await _persist();
       notifyListeners();
