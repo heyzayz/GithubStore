@@ -107,7 +107,7 @@ class StorageService {
 
   Future<bool> getAutostart() async {
     await _ensureLoaded();
-    return _data['autostart'] as bool? ?? true;
+    return _data['autostart'] as bool? ?? false;
   }
 
   Future<void> setAutostart(bool value) async {

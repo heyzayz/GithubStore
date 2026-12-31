@@ -45,7 +45,7 @@ class AppState extends ChangeNotifier {
   String? _tasksError;
   String? _lastPostMessage;
 
-  bool _autostart = true;
+  bool _autostart = false;
   int _checkIntervalMinutes = 60;
   bool _notifyEnabled = true;
   Timer? _pollTimer;
