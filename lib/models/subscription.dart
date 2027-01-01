@@ -101,6 +101,10 @@ class Subscription {
   /// 已发送到下载器、尚未确认完成的任务 ID（ghd taskId）。
   final String? sentTaskId;
 
+  /// 最近一次发送到下载器的任务 ID（持久化）。任务完成后仍保留，
+  /// 用于主页卡片继续展示 100% 进度条与任务操作（打开 / 打开文件夹 / 删除等）。
+  final String? lastTaskId;
+
   const Subscription({
     required this.id,
     required this.sourceUrl,
@@ -123,6 +127,7 @@ class Subscription {
     this.downloadedVersion,
     this.downloadedAssetUpdatedAt,
     this.sentTaskId,
+    this.lastTaskId,
   });
 
   ReleaseMode get mode =>
@@ -173,6 +178,8 @@ class Subscription {
     String? downloadedAssetUpdatedAt,
     String? sentTaskId,
     bool clearSentTask = false,
+    String? lastTaskId,
+    bool clearLastTaskId = false,
     PostAction? postAction,
     String? moveDir,
     String? runArgs,
@@ -201,6 +208,7 @@ class Subscription {
       downloadedAssetUpdatedAt:
           downloadedAssetUpdatedAt ?? this.downloadedAssetUpdatedAt,
       sentTaskId: clearSentTask ? null : (sentTaskId ?? this.sentTaskId),
+      lastTaskId: clearLastTaskId ? null : (lastTaskId ?? this.lastTaskId),
     );
   }
 
@@ -226,6 +234,7 @@ class Subscription {
         downloadedVersion: json['downloaded_version'],
         downloadedAssetUpdatedAt: json['downloaded_asset_updated_at'],
         sentTaskId: json['sent_task_id'],
+        lastTaskId: json['last_task_id'],
       );
 
   Map<String, dynamic> toJson() => {
@@ -250,6 +259,7 @@ class Subscription {
         'downloaded_version': downloadedVersion,
         'downloaded_asset_updated_at': downloadedAssetUpdatedAt,
         'sent_task_id': sentTaskId,
+        'last_task_id': lastTaskId,
       };
 
   String get displayName => '$owner/$repo';

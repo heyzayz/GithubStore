@@ -154,13 +154,13 @@ class AppCard extends StatelessWidget {
                 style: const TextStyle(color: Colors.redAccent, fontSize: 10),
               ),
             ),
-          if (task != null && task!.status != DownloadStatus.completed) ...[
+          if (task != null) ...[
             const SizedBox(height: 6),
             _progressBlock(task!),
           ],
           // 下载 / 任务按钮固定在卡片底部，数据区域保持在上方。
           const Spacer(),
-          if (task != null && task!.status != DownloadStatus.completed)
+          if (task != null)
             _taskActions(task!)
           else
             _actions(context, hasUrl, url, sub.repoUrl),
@@ -172,17 +172,28 @@ class AppCard extends StatelessWidget {
   /// 卡片底部的下载任务操作栏：开始 / 暂停、打开文件、打开文件夹、删除任务。
   Widget _taskActions(DownloadTask task) {
     final active = task.status == DownloadStatus.active;
-    final icon = active ? Icons.pause : Icons.play_arrow;
-    final label = active
-        ? '暂停'
-        : task.status == DownloadStatus.paused
-            ? '继续'
-            : '开始';
+    final completed = task.status == DownloadStatus.completed;
+    final IconData icon;
+    final String label;
+    final VoidCallback? primaryAction;
+    if (active) {
+      icon = Icons.pause;
+      label = '暂停';
+      primaryAction = onPauseTask;
+    } else if (completed) {
+      icon = Icons.download;
+      label = '重新下载';
+      primaryAction = onDownload;
+    } else {
+      icon = Icons.play_arrow;
+      label = task.status == DownloadStatus.paused ? '继续' : '开始';
+      primaryAction = onResumeTask;
+    }
     return Row(
       children: [
         Expanded(
           child: ElevatedButton.icon(
-            onPressed: active ? onPauseTask : onResumeTask,
+            onPressed: primaryAction,
             icon: Icon(icon, size: 14),
             label: Text(label, style: const TextStyle(fontSize: 12)),
             style: ElevatedButton.styleFrom(
@@ -240,6 +251,10 @@ class AppCard extends StatelessWidget {
         color = Colors.redAccent;
         icon = Icons.error_outline;
         label = '下载失败';
+      case DownloadStatus.completed:
+        color = Colors.green;
+        icon = Icons.check_circle;
+        label = '已完成 100%';
       default:
         color = AppTheme.textSecondary;
         icon = Icons.hourglass_bottom;

@@ -247,8 +247,10 @@ class AppState extends ChangeNotifier {
       _tasks.any((t) => t.status == DownloadStatus.active);
 
   /// 订阅最近一次发送的下载任务（若仍在任务列表中）。
+  /// 优先使用持久化的 lastTaskId（任务完成后仍保留，用于继续展示进度与操作），
+  /// 兼容旧数据回退到 sentTaskId。
   DownloadTask? taskOf(Subscription sub) {
-    final id = sub.sentTaskId;
+    final id = sub.lastTaskId ?? sub.sentTaskId;
     if (id == null) return null;
     for (final t in _tasks) {
       if (t.taskId == id) return t;
@@ -300,6 +302,12 @@ class AppState extends ChangeNotifier {
     _ghd = GhdService(ghdPath: _ghdPath, downloadDir: _downloadDir);
     _subscriptions = await _storage.loadSubscriptions();
     notifyListeners();
+
+    // 有历史任务关联时先拉取一次任务列表，主页卡片才能恢复显示已完成任务的进度与操作。
+    if (_subscriptions.any(
+        (s) => s.lastTaskId != null || s.sentTaskId != null)) {
+      await refreshTasks();
+    }
 
     // 注册表自启项与本地偏好保持一致。
     await _bridge.setAutostart(_autostart);
@@ -705,7 +713,7 @@ class AppState extends ChangeNotifier {
     final url = resolveDownloadUrl(asset.downloadUrl!);
     try {
       final taskId = await _ghd.addTask(url: url, name: asset.name);
-      final updated = matched.copyWith(sentTaskId: taskId);
+      final updated = matched.copyWith(sentTaskId: taskId, lastTaskId: taskId);
       _replace(updated);
       await _persist();
       notifyListeners();
@@ -814,6 +822,15 @@ class AppState extends ChangeNotifier {
     } on GhdException catch (e) {
       return e.message;
     }
+    // 失败任务此前已清除 sentTaskId，重新开始后重新挂上，确保完成后能触发后续动作。
+    var subChanged = false;
+    for (final s in List.of(_subscriptions)) {
+      if (s.lastTaskId == id && s.sentTaskId == null) {
+        _replace(s.copyWith(sentTaskId: id));
+        subChanged = true;
+      }
+    }
+    if (subChanged) await _persist();
     await refreshTasks();
     return null;
   }
@@ -843,8 +860,8 @@ class AppState extends ChangeNotifier {
     // 清理订阅上指向已移除任务的 sentTaskId，避免卡片继续显示旧任务、轮询不停。
     var subChanged = false;
     for (final s in List.of(_subscriptions)) {
-      if (s.sentTaskId == id) {
-        _replace(s.copyWith(clearSentTask: true));
+      if (s.sentTaskId == id || s.lastTaskId == id) {
+        _replace(s.copyWith(clearSentTask: true, clearLastTaskId: true));
         subChanged = true;
       }
     }

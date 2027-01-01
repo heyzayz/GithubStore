@@ -64,4 +64,26 @@ void main() {
     expect(s.hasUpdate, isFalse);
     expect(s.hasNew, isTrue);
   });
+
+  test('lastTaskId 持久化与清除：任务完成后仍保留，用于主页卡片进度与操作', () {
+    const s = Subscription(
+      id: 'x',
+      sourceUrl: 'https://github.com/a/b',
+      owner: 'a',
+      repo: 'b',
+      pattern: '',
+      lastTaskId: 'tsk_1',
+    );
+    final json = s.toJson();
+    expect(json['last_task_id'], 'tsk_1');
+    final back = Subscription.fromJson(json);
+    expect(back.lastTaskId, 'tsk_1');
+    // 清除 sentTaskId 不影响 lastTaskId
+    final cleared = back.copyWith(clearSentTask: true);
+    expect(cleared.lastTaskId, 'tsk_1');
+    // 删除任务时一并清除
+    final removed = back.copyWith(clearSentTask: true, clearLastTaskId: true);
+    expect(removed.lastTaskId, isNull);
+    expect(removed.sentTaskId, isNull);
+  });
 }
