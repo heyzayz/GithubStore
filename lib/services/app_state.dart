@@ -59,6 +59,9 @@ class AppState extends ChangeNotifier {
   bool _notifyEnabled = true;
   bool _removeTaskDeleteFile = false;
   Timer? _pollTimer;
+  Timer? _taskPollTimer;
+  bool _tasksPolling = false;
+  Future<void>? _refreshingTasks;
   final Set<String> _updateBaseline = {};
   bool _firstRefresh = true;
 
@@ -243,6 +246,47 @@ class AppState extends ChangeNotifier {
   bool get hasActiveTasks =>
       _tasks.any((t) => t.status == DownloadStatus.active);
 
+  /// 正在进行中的任务（下载中 / 已暂停），用于主页进度展示。
+  List<DownloadTask> get ongoingTasks => _tasks
+      .where((t) =>
+          t.status == DownloadStatus.active ||
+          t.status == DownloadStatus.paused)
+      .toList();
+
+  /// 订阅最近一次发送的下载任务（若仍在任务列表中）。
+  DownloadTask? taskOf(Subscription sub) {
+    final id = sub.sentTaskId;
+    if (id == null) return null;
+    for (final t in _tasks) {
+      if (t.taskId == id) return t;
+    }
+    return null;
+  }
+
+  /// 主页 / 托盘场景下的任务轮询：有已发送任务或下载中的任务时每 2 秒刷新一次。
+  void _syncTaskPolling() {
+    final configured =
+        _ghdPath.trim().isNotEmpty && _downloadDir.trim().isNotEmpty;
+    final need = configured &&
+        (_subscriptions.any((s) => s.sentTaskId != null) ||
+            _tasks.any((t) => t.status == DownloadStatus.active));
+    if (need) {
+      _taskPollTimer ??= Timer.periodic(const Duration(seconds: 2), (_) async {
+        if (_tasksPolling) return;
+        _tasksPolling = true;
+        try {
+          await refreshTasks();
+        } finally {
+          _tasksPolling = false;
+        }
+        _syncTaskPolling();
+      });
+    } else {
+      _taskPollTimer?.cancel();
+      _taskPollTimer = null;
+    }
+  }
+
   Future<void> init() async {
     _token = await _storage.getToken();
     _ghdPath = await _storage.getGhdPath();
@@ -273,6 +317,7 @@ class AppState extends ChangeNotifier {
     }
     _firstRefresh = false;
     _startPollTimer();
+    _syncTaskPolling();
   }
 
   /// 取出并清空最近一次下载完成后的动作提示。
@@ -322,6 +367,7 @@ class AppState extends ChangeNotifier {
     await _storage.setDownloadDir(_downloadDir);
     await _storage.setAutoCheck(_autoCheck);
     _startPollTimer();
+    _syncTaskPolling();
     notifyListeners();
   }
 
@@ -388,6 +434,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _taskPollTimer?.cancel();
     super.dispose();
   }
 
@@ -670,6 +717,7 @@ class AppState extends ChangeNotifier {
       await _persist();
       notifyListeners();
       await refreshTasks();
+      _syncTaskPolling();
       return null;
     } on GhdException catch (e) {
       return e.message;
@@ -679,8 +727,18 @@ class AppState extends ChangeNotifier {
   }
 
   /// 拉取 Ghost Downloader 任务列表，并回填已完成任务的下载基线。
-  /// 后台静默刷新，不触发按钮置灰/闪烁。
-  Future<void> refreshTasks() async {
+  /// 后台静默刷新，不触发按钮置灰/闪烁；并发调用共享同一次请求。
+  Future<void> refreshTasks() {
+    final ongoing = _refreshingTasks;
+    if (ongoing != null) return ongoing;
+    final future = _doRefreshTasks().whenComplete(() {
+      _refreshingTasks = null;
+    });
+    _refreshingTasks = future;
+    return future;
+  }
+
+  Future<void> _doRefreshTasks() async {
     try {
       _tasks = await _ghd.listTasks();
       _tasksError = null;
@@ -693,6 +751,7 @@ class AppState extends ChangeNotifier {
       _tasksError = e.toString();
     }
     _tasksLoading = false;
+    _syncTaskPolling();
     notifyListeners();
   }
 

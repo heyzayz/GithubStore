@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../models/download_task.dart';
 import '../models/subscription.dart';
 import '../services/banner_service.dart';
 import '../theme.dart';
@@ -9,6 +10,9 @@ import '../utils/format.dart';
 
 class AppCard extends StatelessWidget {
   final Subscription sub;
+
+  /// 该订阅当前对应的下载任务（用于在卡片上展示下载进度）。
+  final DownloadTask? task;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onDownload;
@@ -17,6 +21,7 @@ class AppCard extends StatelessWidget {
   const AppCard({
     super.key,
     required this.sub,
+    this.task,
     required this.onEdit,
     required this.onDelete,
     required this.onDownload,
@@ -129,10 +134,85 @@ class AppCard extends StatelessWidget {
                 style: const TextStyle(color: Colors.redAccent, fontSize: 10),
               ),
             ),
+          if (task != null && task!.status != DownloadStatus.completed) ...[
+            const SizedBox(height: 6),
+            _progressBlock(task!),
+          ],
           const SizedBox(height: 8),
           _actions(context, hasUrl, url, sub.repoUrl),
         ],
       ),
+    );
+  }
+
+  /// 卡片内下载进度条：状态 + 百分比 + 文件大小 + 进度条。
+  Widget _progressBlock(DownloadTask task) {
+    final pctValue = task.progress.clamp(0, 100) / 100;
+    final percent = '${task.progress.toStringAsFixed(0)}%';
+    final Color color;
+    final IconData icon;
+    final String label;
+    switch (task.status) {
+      case DownloadStatus.active:
+        color = AppTheme.primary;
+        icon = Icons.downloading;
+        label = '下载中 $percent';
+      case DownloadStatus.paused:
+        color = Colors.orange;
+        icon = Icons.pause_circle_outline;
+        label = '已暂停 $percent';
+      case DownloadStatus.failed:
+        color = Colors.redAccent;
+        icon = Icons.error_outline;
+        label = '下载失败';
+      default:
+        color = AppTheme.textSecondary;
+        icon = Icons.hourglass_bottom;
+        label = '${task.statusText} $percent';
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 12, color: color),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 10,
+                  height: 1.2,
+                ),
+              ),
+            ),
+            if (task.fileSize > 0)
+              Text(
+                task.sizeText,
+                style: const TextStyle(
+                  color: AppTheme.textSecondary,
+                  fontSize: 10,
+                  height: 1.2,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 3),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: LinearProgressIndicator(
+            value: pctValue,
+            minHeight: 5,
+            color: color,
+            backgroundColor: AppTheme.bgStart,
+          ),
+        ),
+      ],
     );
   }
 

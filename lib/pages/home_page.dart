@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/download_task.dart';
 import '../models/subscription.dart';
 import '../services/app_state.dart';
 import '../services/banner_service.dart';
@@ -224,6 +225,13 @@ class _HomePageState extends State<HomePage> {
   ) {
     return CustomScrollView(
       slivers: [
+        if (state.ongoingTasks.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
+            sliver: SliverToBoxAdapter(
+              child: _downloadStrip(state, state.ongoingTasks),
+            ),
+          ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
           sliver: SliverToBoxAdapter(
@@ -292,6 +300,95 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// 主页下载进度条：显示进行中 / 已暂停任务的综合进度，可一键切到下载管理。
+  Widget _downloadStrip(AppState state, List<DownloadTask> tasks) {
+    final activeCount =
+        tasks.where((t) => t.status == DownloadStatus.active).length;
+    var totalSize = 0;
+    var doneSize = 0.0;
+    var sumProgress = 0.0;
+    for (final t in tasks) {
+      final p = t.progress.clamp(0, 100) / 100;
+      sumProgress += p;
+      if (t.fileSize > 0) {
+        totalSize += t.fileSize;
+        doneSize += t.fileSize * p;
+      }
+    }
+    final overall = totalSize > 0
+        ? doneSize / totalSize
+        : (tasks.isEmpty ? 0.0 : sumProgress / tasks.length);
+    final pct = (overall.clamp(0.0, 1.0) * 100);
+    final first = tasks.first;
+    final title = tasks.length == 1
+        ? '${activeCount > 0 ? '正在下载' : '已暂停'}：${first.name}'
+        : activeCount > 0
+            ? '$activeCount 个任务下载中（共 ${tasks.length} 个）'
+            : '${tasks.length} 个任务已暂停';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.primary.withOpacity(0.3)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            activeCount > 0 ? Icons.downloading : Icons.pause_circle_outline,
+            color: activeCount > 0 ? AppTheme.primary : Colors.orange,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: overall.clamp(0.0, 1.0),
+                    minHeight: 6,
+                    backgroundColor: AppTheme.bgStart,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            '${pct.toStringAsFixed(0)}%',
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              color: AppTheme.primary,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: () {
+              setState(() => _tab = 1);
+              TrayController.instance.selectedTab.value = 1;
+            },
+            child: const Text('下载管理'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _sortSelector(AppState state) {
     return SizedBox(
       width: 150,
@@ -330,7 +427,13 @@ class _HomePageState extends State<HomePage> {
             crossAxisCount: crossCount,
             mainAxisSpacing: 10,
             crossAxisSpacing: 10,
-            childAspectRatio: 2.1,
+            // 卡片内需要容纳下载进度条（时间 + 百分比 + 5px 进度条），
+            // 列数多时适当加高卡片，避免内容溢出。
+            childAspectRatio: crossCount == 4
+                ? 1.7
+                : crossCount == 2
+                    ? 2.0
+                    : 2.1,
           ),
           delegate: SliverChildBuilderDelegate(
             (context, i) => _buildCard(context, state, subs[i]),
@@ -344,6 +447,7 @@ class _HomePageState extends State<HomePage> {
   Widget _buildCard(BuildContext context, AppState state, Subscription sub) {
     final card = AppCard(
       sub: sub,
+      task: state.taskOf(sub),
       onEdit: () => _openEdit(context, state, sub),
       onDelete: () => state.removeSubscription(sub.id),
       onDownload: () => _sendDownload(context, state, sub),
