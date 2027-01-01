@@ -1,40 +1,56 @@
+import 'dart:async';
 import 'dart:io';
 
 import '../models/download_task.dart';
 import '../models/subscription.dart';
 
+/// 后续动作执行结果：message 用于提示，ok=false 时按错误样式展示。
+class PostActionResult {
+  final String message;
+  final bool ok;
+  const PostActionResult(this.message, {this.ok = true});
+
+  bool get isEmpty => message.isEmpty;
+}
+
 /// 下载完成后的后续动作执行。
 class PostActionService {
   /// 按订阅配置执行动作；返回可展示的结果消息（成功/失败说明）。
-  Future<String> execute(Subscription sub, DownloadTask task) async {
-    switch (sub.postAction) {
-      case PostAction.none:
-        return '';
-      case PostAction.openFolder:
-        return await _openFolder(task.outputFolder ?? '');
-      case PostAction.run:
-        return await _run(task, sub.runArgs);
-      case PostAction.move:
-        return await _killAndMove(sub, task);
+  Future<PostActionResult> execute(Subscription sub, DownloadTask task) async {
+    try {
+      switch (sub.postAction) {
+        case PostAction.none:
+          return const PostActionResult('');
+        case PostAction.openFolder:
+          return await _openFolder(task.outputFolder ?? '');
+        case PostAction.run:
+          return await _run(task, sub.runArgs);
+        case PostAction.move:
+          return await _killAndMove(sub, task);
+      }
+    } on FileSystemException catch (e) {
+      return PostActionResult('操作文件失败：${_reason(e)}', ok: false);
+    } catch (e) {
+      return PostActionResult('执行后续动作失败：$e', ok: false);
     }
   }
 
-  Future<String> _openFolder(String dir) async {
+  Future<PostActionResult> _openFolder(String dir) async {
     final target = dir.trim();
     if (target.isEmpty || !Directory(target).existsSync()) {
-      return '目录不存在：$target';
+      return PostActionResult('目录不存在：$target', ok: false);
     }
     await Process.run('explorer', [target]);
-    return '已打开下载目录';
+    return const PostActionResult('已打开下载目录');
   }
 
-  Future<String> _run(DownloadTask task, String argsRaw) async {
+  Future<PostActionResult> _run(DownloadTask task, String argsRaw) async {
     final path = task.fullPath;
     if (path == null || !File(path).existsSync()) {
-      return '找不到已下载文件，无法运行';
+      return const PostActionResult('找不到已下载文件，无法运行', ok: false);
     }
     final err = await _runPath(path, argsRaw);
-    return err ?? '已启动程序';
+    return err == null ? const PostActionResult('已启动程序') : PostActionResult(err, ok: false);
   }
 
   /// 返回 null 表示启动成功；否则返回可展示的错误说明。
@@ -56,30 +72,124 @@ class PostActionService {
     return null;
   }
 
-  Future<String> _killAndMove(Subscription sub, DownloadTask task) async {
+  Future<PostActionResult> _killAndMove(Subscription sub, DownloadTask task) async {
     final src = task.fullPath;
     if (src == null || !File(src).existsSync()) {
-      return '找不到已下载文件，无法移动';
+      return const PostActionResult('找不到已下载文件，无法移动', ok: false);
     }
     final targetDir = sub.moveDir.trim();
-    if (targetDir.isEmpty) return '未设置移动目标目录';
-
-    // 移动前先 kill 同名进程（按可执行文件名匹配）。
-    final exeName = File(src).basename;
-    await Process.run('taskkill', ['/IM', exeName, '/F']);
-
-    final dir = Directory(targetDir);
-    if (!dir.existsSync()) {
-      dir.createSync(recursive: true);
+    if (targetDir.isEmpty) {
+      return const PostActionResult('未设置移动目标目录', ok: false);
     }
-    final target = '${dir.path}${Platform.pathSeparator}${File(src).basename}';
-    final targetFile = File(target);
-    if (targetFile.existsSync()) targetFile.deleteSync();
 
-    File(src).renameSync(target);
+    final srcFile = File(src);
+    final fileName = srcFile.basename;
+    final dir = Directory(targetDir);
+    try {
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+    } on FileSystemException catch (e) {
+      return PostActionResult('创建目标目录失败：$targetDir（${_reason(e)}）', ok: false);
+    }
+    final target = '${dir.path}${Platform.pathSeparator}$fileName';
+    final targetFile = File(target);
+
+    // 下载目录与移动目录相同：无需移动，直接运行。
+    if (_samePath(srcFile.path, target)) {
+      final err = await _runPath(target, sub.runArgs);
+      return err == null
+          ? PostActionResult('文件已在 $targetDir，已运行')
+          : PostActionResult(err, ok: false);
+    }
+
+    if (targetFile.existsSync()) {
+      // 移动前先结束同名进程（按可执行文件名匹配），并等待句柄释放。
+      await _killByName(fileName);
+      if (!await _deleteWithRetry(targetFile)) {
+        // 仍被占用（例如旧版本以管理员权限运行、taskkill 无权结束）：
+        // Windows 允许重命名正在运行的程序，把旧文件改名让位后再放入新文件。
+        final backup = '$target.old.${DateTime.now().millisecondsSinceEpoch}';
+        try {
+          targetFile.renameSync(backup);
+        } on FileSystemException catch (e) {
+          return PostActionResult(
+            '移动失败：目标目录中的旧文件 $target 正被占用，无法覆盖（${_reason(e)}）。请先关闭正在运行的旧版本程序后重试。',
+            ok: false,
+          );
+        }
+        _deleteQuietly(backup);
+      }
+    }
+
+    try {
+      await _moveFile(srcFile, targetFile);
+    } on FileSystemException catch (e) {
+      return PostActionResult('移动文件到 $targetDir 失败（${_reason(e)}）', ok: false);
+    }
+
     // 移动完成后运行移动后的程序（附带参数）。
     final err = await _runPath(target, sub.runArgs);
-    return err ?? '已移动到 $targetDir 并运行';
+    return err == null
+        ? PostActionResult('已移动到 $targetDir 并运行')
+        : PostActionResult(err, ok: false);
+  }
+
+  /// 结束占用同名可执行文件的进程；非 exe 忽略。
+  Future<void> _killByName(String exeName) async {
+    if (!exeName.toLowerCase().endsWith('.exe')) return;
+    try {
+      await Process.run('taskkill', ['/IM', exeName, '/T', '/F']);
+    } catch (_) {
+      // taskkill 不可用或无权结束进程时交由后续重试 / 改名让位处理。
+    }
+  }
+
+  /// 等待占用句柄释放后删除目标文件，失败返回 false。
+  Future<bool> _deleteWithRetry(File file) async {
+    for (var i = 0; i < 12; i++) {
+      try {
+        if (!file.existsSync()) return true;
+        file.deleteSync();
+        return true;
+      } on FileSystemException {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    }
+    return !file.existsSync();
+  }
+
+  void _deleteQuietly(String path) {
+    try {
+      final f = File(path);
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {
+      // 旧进程仍在运行时备份文件无法删除，忽略即可。
+    }
+  }
+
+  /// 优先 rename（同盘瞬时完成）；跨盘符等失败场景退化为复制后删除源文件。
+  Future<void> _moveFile(File src, File target) async {
+    try {
+      src.renameSync(target.path);
+    } on FileSystemException {
+      src.copySync(target.path);
+      try {
+        src.deleteSync();
+      } on FileSystemException {
+        // 源文件暂时被占用时保留，不视为移动失败。
+      }
+    }
+  }
+
+  bool _samePath(String a, String b) {
+    String norm(String p) =>
+        p.replaceAll('/', Platform.pathSeparator).toLowerCase();
+    return norm(File(a).absolute.path) == norm(File(b).absolute.path);
+  }
+
+  String _reason(FileSystemException e) {
+    final os = e.osError?.message;
+    if (os != null && os.isNotEmpty) return os;
+    return e.message.isNotEmpty ? e.message : e.toString();
   }
 }
 

@@ -46,8 +46,12 @@ class _DownloadsPageState extends State<DownloadsPage> {
     final state = context.read<AppState>();
     await state.refreshTasks();
     final msg = state.takePostMessage();
+    final isError = state.takePostMessageIsError();
     if (msg != null && msg.isNotEmpty && mounted) {
-      BannerService.instance.show(msg, type: BannerType.info);
+      BannerService.instance.show(
+        msg,
+        type: isError ? BannerType.error : BannerType.info,
+      );
     }
   }
 

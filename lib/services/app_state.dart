@@ -52,6 +52,7 @@ class AppState extends ChangeNotifier {
   List<String> _customOrder = [];
   String? _tasksError;
   String? _lastPostMessage;
+  bool _lastPostIsError = false;
 
   bool _autostart = false;
   int _checkIntervalMinutes = 60;
@@ -274,6 +275,13 @@ class AppState extends ChangeNotifier {
     final m = _lastPostMessage;
     _lastPostMessage = null;
     return m;
+  }
+
+  /// 最近一次后续动作提示是否为错误（读取后不清空，由 takePostMessage 负责清空）。
+  bool takePostMessageIsError() {
+    final e = _lastPostIsError;
+    _lastPostIsError = false;
+    return e;
   }
 
   /// 校验并保存 Token；返回错误信息，null 表示成功。
@@ -696,10 +704,21 @@ class AppState extends ChangeNotifier {
         );
         _replace(updated);
         changed = true;
-        final msg = await _postActions.execute(updated, task);
-        if (msg.isNotEmpty) _lastPostMessage = msg;
+        PostActionResult result = const PostActionResult('');
+        try {
+          result = await _postActions.execute(updated, task);
+        } catch (e) {
+          result = PostActionResult('执行后续动作失败：$e', ok: false);
+        }
+        if (result.message.isNotEmpty) {
+          _lastPostMessage = result.message;
+          _lastPostIsError = !result.ok;
+        }
         if (_notifyEnabled) {
-          _notify.show('下载完成', '${updated.displayName} 已下载完成');
+          _notify.show(
+            '下载完成',
+            result.ok ? '${updated.displayName} 已下载完成' : '${updated.displayName}：${result.message}',
+          );
         }
       } else if (task.status == DownloadStatus.failed) {
         final updated = sub.copyWith(clearSentTask: true);
