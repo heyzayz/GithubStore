@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 /// 应用配色：参考 GitTrove 浅色渐变风格（淡紫蓝背景 + 白色卡片）。
 class AppTheme {
-  static const String appVersion = '1.0.1';
+  static const String appVersion = '1.0.2';
   static const Color primary = Color(0xFF4F6BED);
   static const Color primaryDark = Color(0xFF3A52C9);
   static const Color bgStart = Color(0xFFEEF1FB);
