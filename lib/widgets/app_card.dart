@@ -11,12 +11,19 @@ import '../utils/format.dart';
 class AppCard extends StatelessWidget {
   final Subscription sub;
 
-  /// 该订阅当前对应的下载任务（用于在卡片上展示下载进度）。
+  /// 该订阅当前对应的下载任务（用于在卡片上展示下载进度与操作）。
   final DownloadTask? task;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onDownload;
   final VoidCallback onIgnore;
+
+  /// 下载任务操作（有任务时显示在卡片底部的操作栏）。
+  final VoidCallback? onPauseTask;
+  final VoidCallback? onResumeTask;
+  final VoidCallback? onOpenTaskFile;
+  final VoidCallback? onOpenTaskFolder;
+  final VoidCallback? onRemoveTask;
 
   const AppCard({
     super.key,
@@ -26,6 +33,11 @@ class AppCard extends StatelessWidget {
     required this.onDelete,
     required this.onDownload,
     required this.onIgnore,
+    this.onPauseTask,
+    this.onResumeTask,
+    this.onOpenTaskFile,
+    this.onOpenTaskFolder,
+    this.onRemoveTask,
   });
 
   @override
@@ -146,11 +158,65 @@ class AppCard extends StatelessWidget {
             const SizedBox(height: 6),
             _progressBlock(task!),
           ],
-          // 下载按钮固定在卡片底部，数据区域保持在上方。
+          // 下载 / 任务按钮固定在卡片底部，数据区域保持在上方。
           const Spacer(),
-          _actions(context, hasUrl, url, sub.repoUrl),
+          if (task != null && task!.status != DownloadStatus.completed)
+            _taskActions(task!)
+          else
+            _actions(context, hasUrl, url, sub.repoUrl),
         ],
       ),
+    );
+  }
+
+  /// 卡片底部的下载任务操作栏：开始 / 暂停、打开文件、打开文件夹、删除任务。
+  Widget _taskActions(DownloadTask task) {
+    final active = task.status == DownloadStatus.active;
+    final icon = active ? Icons.pause : Icons.play_arrow;
+    final label = active
+        ? '暂停'
+        : task.status == DownloadStatus.paused
+            ? '继续'
+            : '开始';
+    return Row(
+      children: [
+        Expanded(
+          child: ElevatedButton.icon(
+            onPressed: active ? onPauseTask : onResumeTask,
+            icon: Icon(icon, size: 14),
+            label: Text(label, style: const TextStyle(fontSize: 12)),
+            style: ElevatedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              minimumSize: const Size(0, 30),
+            ),
+          ),
+        ),
+        const SizedBox(width: 2),
+        IconButton(
+          tooltip: '打开文件',
+          onPressed: onOpenTaskFile,
+          icon: const Icon(Icons.open_in_new, size: 15),
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+        ),
+        IconButton(
+          tooltip: '打开文件夹',
+          onPressed: onOpenTaskFolder,
+          icon: const Icon(Icons.folder_open, size: 15),
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+        ),
+        IconButton(
+          tooltip: '删除任务（是否删除文件见设置）',
+          onPressed: onRemoveTask,
+          icon: const Icon(Icons.delete_outline, size: 15),
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+        ),
+      ],
     );
   }
 

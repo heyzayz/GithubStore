@@ -53,6 +53,7 @@ class DownloadTask {
         s == 'active' ||
         s == 'working' ||
         s == 'queue' ||
+        s == 'queued' ||
         s == 'waiting' ||
         s == 'running') {
       return DownloadStatus.active;
@@ -60,10 +61,20 @@ class DownloadTask {
     return DownloadStatus.unknown;
   }
 
-  /// 优先使用 ghd 返回的实际文件路径；否则按 outputFolder + name 拼接。
+  /// 优先使用 ghd 返回的文件路径；相对路径按输出目录拼接；否则按 outputFolder + name 拼接。
   String? get fullPath {
-    if (files.isNotEmpty && files.first.trim().isNotEmpty) return files.first;
     final dir = outputFolder?.trim();
+    if (files.isNotEmpty && files.first.trim().isNotEmpty) {
+      final f = files.first.trim();
+      final isAbs = f.startsWith('/') ||
+          f.startsWith('\\') ||
+          RegExp(r'^[A-Za-z]:[\\/]').hasMatch(f);
+      if (isAbs) return f;
+      if (dir != null && dir.isNotEmpty) {
+        return '$dir${Platform.pathSeparator}$f';
+      }
+      return f;
+    }
     if (dir == null || dir.isEmpty) return null;
     return '$dir${Platform.pathSeparator}$name';
   }

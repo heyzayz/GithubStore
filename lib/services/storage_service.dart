@@ -128,10 +128,10 @@ class StorageService {
     await _persist();
   }
 
-  /// 移除下载任务时是否同时删除本地文件（默认关闭）。
+  /// 移除下载任务时是否同时删除本地文件（默认开启；ghd remove 只会删除未完成文件，已完成文件需由本程序删除）。
   Future<bool> getRemoveTaskDeleteFile() async {
     await _ensureLoaded();
-    return _data['remove_task_delete_file'] as bool? ?? false;
+    return _data['remove_task_delete_file'] as bool? ?? true;
   }
 
   Future<void> setRemoveTaskDeleteFile(bool value) async {

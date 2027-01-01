@@ -197,7 +197,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 ),
                 const SizedBox(height: 2),
                 const Text(
-                  '开启后，在下载管理页移除任务时会一并删除对应的本地下载文件；文件不存在时直接忽略。',
+                  '默认移除任务时一并删除对应的本地下载文件（包括已完成的 zip 等，ghd 自身只会删未完成文件）；文件不存在时直接忽略。',
                   style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                 ),
                 const SizedBox(height: 18),

@@ -57,7 +57,7 @@ class AppState extends ChangeNotifier {
   bool _autostart = false;
   int _checkIntervalMinutes = 60;
   bool _notifyEnabled = true;
-  bool _removeTaskDeleteFile = false;
+  bool _removeTaskDeleteFile = true;
   Timer? _pollTimer;
   Timer? _taskPollTimer;
   bool _tasksPolling = false;
@@ -796,14 +796,26 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> pauseTask(String id) async {
-    await _ghd.pause(id);
+  /// 暂停任务；返回错误信息，null 表示成功。
+  Future<String?> pauseTask(String id) async {
+    try {
+      await _ghd.pause(id);
+    } on GhdException catch (e) {
+      return e.message;
+    }
     await refreshTasks();
+    return null;
   }
 
-  Future<void> startTask(String id) async {
-    await _ghd.start(id);
+  /// 开始 / 继续任务；返回错误信息，null 表示成功。
+  Future<String?> startTask(String id) async {
+    try {
+      await _ghd.start(id);
+    } on GhdException catch (e) {
+      return e.message;
+    }
     await refreshTasks();
+    return null;
   }
 
   /// 移除 ghd 任务；开启「同时删除已下载文件」时一并删除本地文件，
@@ -828,6 +840,15 @@ class AppState extends ChangeNotifier {
         warning = await _deleteLocalFile(path);
       }
     }
+    // 清理订阅上指向已移除任务的 sentTaskId，避免卡片继续显示旧任务、轮询不停。
+    var subChanged = false;
+    for (final s in List.of(_subscriptions)) {
+      if (s.sentTaskId == id) {
+        _replace(s.copyWith(clearSentTask: true));
+        subChanged = true;
+      }
+    }
+    if (subChanged) await _persist();
     await refreshTasks();
     return warning;
   }
@@ -866,24 +887,32 @@ class AppState extends ChangeNotifier {
   Future<String?> openTaskFile(DownloadTask task) async {
     final path = task.fullPath;
     if (path == null || !File(path).existsSync()) return '找不到已下载文件';
-    if (path.toLowerCase().endsWith('.exe')) {
-      await Process.start(path, const []);
-    } else {
-      await Process.run('explorer', [path]);
+    try {
+      if (path.toLowerCase().endsWith('.exe')) {
+        await Process.start(path, const []);
+      } else {
+        await Process.run('explorer', [path]);
+      }
+    } catch (e) {
+      return '打开文件失败：$e';
     }
     return null;
   }
 
   /// 在资源管理器中打开文件所在目录，并选中已下载文件。返回错误信息，null 表示成功。
   Future<String?> openTaskFolder(DownloadTask task) async {
-    final path = task.fullPath;
-    if (path != null && File(path).existsSync()) {
-      await Process.run('explorer', ['/select,$path']);
-      return null;
+    try {
+      final path = task.fullPath;
+      if (path != null && File(path).existsSync()) {
+        await Process.run('explorer', ['/select,$path']);
+        return null;
+      }
+      final dir = task.outputFolder ?? '';
+      if (dir.isEmpty) return '找不到下载目录';
+      await Process.run('explorer', [dir]);
+    } catch (e) {
+      return '打开文件夹失败：$e';
     }
-    final dir = task.outputFolder ?? '';
-    if (dir.isEmpty) return '找不到下载目录';
-    await Process.run('explorer', [dir]);
     return null;
   }
 

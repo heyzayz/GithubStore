@@ -92,8 +92,8 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     separatorBuilder: (_, _) => const SizedBox(height: 12),
                     itemBuilder: (_, i) => _TaskCard(
                       task: tasks[i],
-                      onPause: () => _act(() => state.pauseTask(tasks[i].taskId)),
-                      onStart: () => _act(() => state.startTask(tasks[i].taskId)),
+                      onPause: () => _taskAction(() => state.pauseTask(tasks[i].taskId)),
+                      onStart: () => _taskAction(() => state.startTask(tasks[i].taskId)),
                       onRemove: () => _remove(state, tasks[i]),
                       onOpenFile: () => _openFile(state, tasks[i]),
                       onOpenFolder: () => _openFolder(state, tasks[i]),
@@ -105,9 +105,12 @@ class _DownloadsPageState extends State<DownloadsPage> {
     );
   }
 
-  Future<void> _act(Future<void> Function() action) async {
-    await action();
+  Future<void> _taskAction(Future<String?> Function() action) async {
+    final err = await action();
     _syncPolling();
+    if (err != null && err.isNotEmpty && mounted) {
+      BannerService.instance.show(err, type: BannerType.error);
+    }
   }
 
   Future<void> _remove(AppState state, DownloadTask task) async {

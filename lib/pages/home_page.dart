@@ -337,13 +337,34 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildCard(BuildContext context, AppState state, Subscription sub) {
+    final task = state.taskOf(sub);
     final card = AppCard(
       sub: sub,
-      task: state.taskOf(sub),
+      task: task,
       onEdit: () => _openEdit(context, state, sub),
       onDelete: () => state.removeSubscription(sub.id),
       onDownload: () => _sendDownload(context, state, sub),
       onIgnore: () => state.ignoreCurrentVersion(sub.id),
+      onPauseTask: task == null
+          ? null
+          : () => _taskAction(context, () => state.pauseTask(task.taskId)),
+      onResumeTask: task == null
+          ? null
+          : () => _taskAction(context, () => state.startTask(task.taskId)),
+      onOpenTaskFile: task == null
+          ? null
+          : () => _taskAction(context, () => state.openTaskFile(task)),
+      onOpenTaskFolder: task == null
+          ? null
+          : () => _taskAction(context, () => state.openTaskFolder(task)),
+      onRemoveTask: task == null
+          ? null
+          : () async {
+              final msg = await state.removeTask(task.taskId);
+              if (msg != null && msg.isNotEmpty && context.mounted) {
+                BannerService.instance.show(msg, type: BannerType.error);
+              }
+            },
     );
     if (state.sortMode != 'custom') return card;
     return LongPressDraggable<String>(
@@ -409,6 +430,15 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
     );
+  }
+
+  /// 执行下载任务操作（主页卡片上的暂停 / 继续 / 打开 / 删除），失败用红色横幅提示。
+  Future<void> _taskAction(
+      BuildContext context, Future<String?> Function() action) async {
+    final msg = await action();
+    if (msg != null && msg.isNotEmpty && context.mounted) {
+      BannerService.instance.show(msg, type: BannerType.error);
+    }
   }
 
   Future<void> _openAdd(BuildContext context, AppState state) async {
