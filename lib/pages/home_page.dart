@@ -323,7 +323,7 @@ class _HomePageState extends State<HomePage> {
         return SliverGrid(
           gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
             maxCrossAxisExtent: 300,
-            mainAxisExtent: 172,
+            mainAxisExtent: 166,
             mainAxisSpacing: 10,
             crossAxisSpacing: 10,
           ),
@@ -374,7 +374,7 @@ class _HomePageState extends State<HomePage> {
         color: Colors.transparent,
         child: Opacity(
           opacity: 0.85,
-          child: SizedBox(width: 290, height: 172, child: card),
+          child: SizedBox(width: 290, height: 166, child: card),
         ),
       ),
       childWhenDragging: Opacity(opacity: 0.35, child: card),
