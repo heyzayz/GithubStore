@@ -170,6 +170,37 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                   ),
                 const SizedBox(height: 18),
+                _sectionTitle('下载任务'),
+                Row(
+                  children: [
+                    const Expanded(child: Text('移除任务时')),
+                    DropdownButton<bool>(
+                      value: state.removeTaskDeleteFile,
+                      items: const [
+                        DropdownMenuItem(
+                          value: false,
+                          child: Text('仅移除任务（保留已下载文件）'),
+                        ),
+                        DropdownMenuItem(
+                          value: true,
+                          child: Text('同时删除已下载文件（不存在则忽略）'),
+                        ),
+                      ],
+                      onChanged: (v) async {
+                        if (v == null) return;
+                        await context
+                            .read<AppState>()
+                            .setRemoveTaskDeleteFile(v);
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  '开启后，在下载管理页移除任务时会一并删除对应的本地下载文件；文件不存在时直接忽略。',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                ),
+                const SizedBox(height: 18),
                 _sectionTitle('更新检测'),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,

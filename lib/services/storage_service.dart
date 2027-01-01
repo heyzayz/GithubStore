@@ -128,6 +128,18 @@ class StorageService {
     await _persist();
   }
 
+  /// 移除下载任务时是否同时删除本地文件（默认关闭）。
+  Future<bool> getRemoveTaskDeleteFile() async {
+    await _ensureLoaded();
+    return _data['remove_task_delete_file'] as bool? ?? false;
+  }
+
+  Future<void> setRemoveTaskDeleteFile(bool value) async {
+    await _ensureLoaded();
+    _data['remove_task_delete_file'] = value;
+    await _persist();
+  }
+
   /// 定时检测更新间隔（分钟）；0 表示关闭定时检测。
   Future<int> getCheckIntervalMinutes() async {
     await _ensureLoaded();

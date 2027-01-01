@@ -57,6 +57,7 @@ class AppState extends ChangeNotifier {
   bool _autostart = false;
   int _checkIntervalMinutes = 60;
   bool _notifyEnabled = true;
+  bool _removeTaskDeleteFile = false;
   Timer? _pollTimer;
   final Set<String> _updateBaseline = {};
   bool _firstRefresh = true;
@@ -106,6 +107,9 @@ class AppState extends ChangeNotifier {
   bool get autostart => _autostart;
   int get checkIntervalMinutes => _checkIntervalMinutes;
   bool get notifyEnabled => _notifyEnabled;
+
+  /// 移除下载任务时是否同时删除本地文件（文件不存在则忽略）。
+  bool get removeTaskDeleteFile => _removeTaskDeleteFile;
 
   // ===== 下载加速源 =====
 
@@ -249,6 +253,7 @@ class AppState extends ChangeNotifier {
     _autostart = await _storage.getAutostart();
     _checkIntervalMinutes = await _storage.getCheckIntervalMinutes();
     _notifyEnabled = await _storage.getNotifyEnabled();
+    _removeTaskDeleteFile = await _storage.getRemoveTaskDeleteFile();
     _accelEnabled = await _storage.getAccelEnabled();
     _customAccelSources = await _storage.getCustomAccelSources();
     final storedActive = await _storage.getActiveAccelSource();
@@ -332,6 +337,13 @@ class AppState extends ChangeNotifier {
   Future<void> setNotifyEnabled(bool value) async {
     _notifyEnabled = value;
     await _storage.setNotifyEnabled(value);
+    notifyListeners();
+  }
+
+  /// 设置「移除任务时同时删除已下载文件」。
+  Future<void> setRemoveTaskDeleteFile(bool value) async {
+    _removeTaskDeleteFile = value;
+    await _storage.setRemoveTaskDeleteFile(value);
     notifyListeners();
   }
 
@@ -742,9 +754,60 @@ class AppState extends ChangeNotifier {
     await refreshTasks();
   }
 
-  Future<void> removeTask(String id) async {
-    await _ghd.remove(id);
+  /// 移除 ghd 任务；开启「同时删除已下载文件」时一并删除本地文件，
+  /// 文件不存在则忽略。返回需要提示的失败说明，null 表示成功。
+  Future<String?> removeTask(String id) async {
+    DownloadTask? target;
+    for (final t in _tasks) {
+      if (t.taskId == id) {
+        target = t;
+        break;
+      }
+    }
+    try {
+      await _ghd.remove(id);
+    } on GhdException catch (e) {
+      return e.message;
+    }
+    String? warning;
+    if (_removeTaskDeleteFile) {
+      final path = target?.fullPath;
+      if (path != null && path.trim().isNotEmpty) {
+        warning = await _deleteLocalFile(path);
+      }
+    }
     await refreshTasks();
+    return warning;
+  }
+
+  /// 删除本地已下载文件：不存在直接忽略；存在则先结束同名进程并重试删除。
+  /// 返回失败说明，null 表示删除成功或文件本就不存在。
+  Future<String?> _deleteLocalFile(String rawPath) async {
+    final path = rawPath.trim();
+    final f = File(path);
+    if (!f.existsSync()) return null;
+    if (path.toLowerCase().endsWith('.exe')) {
+      final name = path.split(RegExp(Platform.isWindows ? r'[/\\]' : '/')).last;
+      try {
+        await Process.run('taskkill', ['/IM', name, '/T', '/F']);
+      } catch (_) {
+        // 结束进程失败时由后续删除重试兜底并给出提示。
+      }
+    }
+    for (var i = 0; i < 8; i++) {
+      try {
+        if (!f.existsSync()) return null;
+        f.deleteSync();
+        return null;
+      } on FileSystemException catch (e) {
+        if (i == 7) {
+          final reason = e.osError?.message ?? e.message;
+          return '任务已移除，但删除本地文件失败：$path（$reason）';
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    }
+    return null;
   }
 
   /// 直接打开已下载的文件。返回错误信息，null 表示成功。

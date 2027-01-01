@@ -94,8 +94,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                       task: tasks[i],
                       onPause: () => _act(() => state.pauseTask(tasks[i].taskId)),
                       onStart: () => _act(() => state.startTask(tasks[i].taskId)),
-                      onRemove: () =>
-                          _act(() => state.removeTask(tasks[i].taskId)),
+                      onRemove: () => _remove(state, tasks[i]),
                       onOpenFile: () => _openFile(state, tasks[i]),
                       onOpenFolder: () => _openFolder(state, tasks[i]),
                     ),
@@ -109,6 +108,14 @@ class _DownloadsPageState extends State<DownloadsPage> {
   Future<void> _act(Future<void> Function() action) async {
     await action();
     _syncPolling();
+  }
+
+  Future<void> _remove(AppState state, DownloadTask task) async {
+    final msg = await state.removeTask(task.taskId);
+    _syncPolling();
+    if (msg != null && msg.isNotEmpty && mounted) {
+      BannerService.instance.show(msg, type: BannerType.error);
+    }
   }
 
   Future<void> _openFile(AppState state, DownloadTask task) async {
@@ -319,7 +326,7 @@ class _TaskCard extends StatelessWidget {
                 label: const Text('打开文件夹'),
               ),
               IconButton(
-                tooltip: '移除任务',
+                tooltip: '移除任务（是否删除文件见设置）',
                 onPressed: onRemove,
                 icon: const Icon(Icons.delete_outline, size: 18),
                 color: AppTheme.textSecondary,
