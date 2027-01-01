@@ -84,26 +84,36 @@ class PostActionService {
 
     final srcFile = File(src);
     final fileName = srcFile.basename;
-    final dir = Directory(targetDir);
+    final resolved = _resolveTarget(targetDir, fileName);
+    if (resolved == null) {
+      return const PostActionResult('移动目标路径无效', ok: false);
+    }
+    final target = resolved.targetPath;
+    final targetFile = File(target);
+    final isFileTarget = resolved.isFile;
+
     try {
-      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final parent = Directory(targetFile.parent.path);
+      if (!parent.existsSync()) parent.createSync(recursive: true);
     } on FileSystemException catch (e) {
       return PostActionResult('创建目标目录失败：$targetDir（${_reason(e)}）', ok: false);
     }
-    final target = '${dir.path}${Platform.pathSeparator}$fileName';
-    final targetFile = File(target);
 
-    // 下载目录与移动目录相同：无需移动，直接运行。
+    // 源文件与目标已经是同一个文件：无需移动，直接运行。
     if (_samePath(srcFile.path, target)) {
       final err = await _runPath(target, sub.runArgs);
       return err == null
-          ? PostActionResult('文件已在 $targetDir，已运行')
+          ? PostActionResult('文件已在 $target，已运行')
           : PostActionResult(err, ok: false);
     }
 
     if (targetFile.existsSync()) {
-      // 移动前先结束同名进程（按可执行文件名匹配），并等待句柄释放。
-      await _killByName(fileName);
+      // 移动 / 替换前先结束占用目标文件的进程（按可执行文件名匹配），并等待句柄释放。
+      final targetName = targetFile.basename;
+      await _killByName(targetName);
+      if (!_sameFileName(targetName, fileName)) {
+        await _killByName(fileName);
+      }
       if (!await _deleteWithRetry(targetFile)) {
         // 仍被占用（例如旧版本以管理员权限运行、taskkill 无权结束）：
         // Windows 允许重命名正在运行的程序，把旧文件改名让位后再放入新文件。
@@ -112,7 +122,7 @@ class PostActionService {
           targetFile.renameSync(backup);
         } on FileSystemException catch (e) {
           return PostActionResult(
-            '移动失败：目标目录中的旧文件 $target 正被占用，无法覆盖（${_reason(e)}）。请先关闭正在运行的旧版本程序后重试。',
+            '移动失败：目标文件 $target 正被占用，无法覆盖（${_reason(e)}）。请先关闭正在运行的旧版本程序后重试。',
             ok: false,
           );
         }
@@ -123,15 +133,49 @@ class PostActionService {
     try {
       await _moveFile(srcFile, targetFile);
     } on FileSystemException catch (e) {
-      return PostActionResult('移动文件到 $targetDir 失败（${_reason(e)}）', ok: false);
+      return PostActionResult('移动到 $target 失败（${_reason(e)}）', ok: false);
     }
 
     // 移动完成后运行移动后的程序（附带参数）。
     final err = await _runPath(target, sub.runArgs);
-    return err == null
-        ? PostActionResult('已移动到 $targetDir 并运行')
-        : PostActionResult(err, ok: false);
+    if (err != null) return PostActionResult(err, ok: false);
+    return PostActionResult(
+      isFileTarget ? '已替换为 $target 并运行' : '已移动到 $target 并运行',
+    );
   }
+
+  /// 解析移动目标：
+  /// - 已是存在的目录、或路径以分隔符结尾、或不带扩展名：视为目录，移动到该目录下并保留原文件名；
+  /// - 已是存在的文件、或最后一段带扩展名（如 `D:\Software\LaunchStar\LaunchStar.exe`）：
+  ///   视为完整文件路径，目标文件用该路径直接替换（文件名可与下载文件不同）。
+  _ResolvedTarget? _resolveTarget(String raw, String srcFileName) {
+    final path = raw.trim().replaceAll('"', '').trim();
+    if (path.isEmpty) return null;
+    final sep = Platform.pathSeparator;
+
+    if (Directory(path).existsSync()) {
+      final normalized = path.endsWith(sep) || path.endsWith('/') || path.endsWith('\\')
+          ? path.replaceAll(RegExp(r'[/\\]+$'), '')
+          : path;
+      return _ResolvedTarget('$normalized$sep$srcFileName', isFile: false);
+    }
+    if (File(path).existsSync()) {
+      return _ResolvedTarget(path, isFile: true);
+    }
+    if (path.endsWith(sep) || path.endsWith('/') || path.endsWith('\\')) {
+      final normalized = path.replaceAll(RegExp(r'[/\\]+$'), '');
+      return _ResolvedTarget('$normalized$sep$srcFileName', isFile: false);
+    }
+    final last = path.split(RegExp(r'[/\\]')).last;
+    final dot = last.lastIndexOf('.');
+    if (dot > 0 && dot < last.length - 1) {
+      return _ResolvedTarget(path, isFile: true);
+    }
+    return _ResolvedTarget('$path$sep$srcFileName', isFile: false);
+  }
+
+  bool _sameFileName(String a, String b) =>
+      a.toLowerCase() == b.toLowerCase();
 
   /// 结束占用同名可执行文件的进程；非 exe 忽略。
   Future<void> _killByName(String exeName) async {
@@ -194,5 +238,12 @@ class PostActionService {
 }
 
 extension _FileBasename on File {
-  String get basename => path.split(Platform.pathSeparator).last;
+  String get basename =>
+      path.split(RegExp(Platform.isWindows ? r'[/\\]' : '/')).last;
+}
+
+class _ResolvedTarget {
+  final String targetPath;
+  final bool isFile;
+  const _ResolvedTarget(this.targetPath, {required this.isFile});
 }

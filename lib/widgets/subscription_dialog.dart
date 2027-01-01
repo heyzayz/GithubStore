@@ -46,7 +46,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
   static const _actionOptions = <PostAction, String>{
     PostAction.none: '什么都不做',
     PostAction.run: '下载完成后直接运行',
-    PostAction.move: '移动到指定目录并运行（移动前结束同名进程）',
+    PostAction.move: '移动到指定目录 / 文件路径并运行（覆盖前结束占用进程）',
     PostAction.openFolder: '打开下载目录',
   };
 
@@ -187,8 +187,11 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
                 TextField(
                   controller: _moveDirCtrl,
                   decoration: const InputDecoration(
-                    labelText: '移动目标目录',
-                    hintText: '移动到的本地目录',
+                    labelText: '移动目标目录 / 完整文件路径',
+                    hintText: r'目录如 D:\Software\App（保留原文件名）；'
+                        r'文件如 D:\Software\App\App.exe（直接替换该文件）',
+                    helperText: '填目录：移动到该目录下；填完整文件路径：直接替换该路径的文件',
+                    helperMaxLines: 2,
                   ),
                 ),
               ],
