@@ -18,6 +18,9 @@ class AppCard extends StatelessWidget {
   final VoidCallback onDownload;
   final VoidCallback onIgnore;
 
+  /// 是否正在查询 Release / 发送下载（发送中禁用按钮，防止重复点击）。
+  final bool sending;
+
   /// 下载任务操作（有任务时显示在卡片底部的操作栏）。
   final VoidCallback? onPauseTask;
   final VoidCallback? onResumeTask;
@@ -29,6 +32,7 @@ class AppCard extends StatelessWidget {
     super.key,
     required this.sub,
     this.task,
+    this.sending = false,
     required this.onEdit,
     required this.onDelete,
     required this.onDownload,
@@ -108,13 +112,21 @@ class AppCard extends StatelessWidget {
                         size: 16, color: AppTheme.textSecondary),
                     onSelected: (v) {
                       if (v == 'edit') onEdit();
+                      if (v == 'repo') {
+                        if (sub.repoUrl.isNotEmpty) _open(sub.repoUrl);
+                      }
                       if (v == 'delete') onDelete();
                       if (v == 'ignore') onIgnore();
                     },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'edit', child: Text('编辑订阅')),
-                      PopupMenuItem(value: 'ignore', child: Text('忽略当前版本')),
-                      PopupMenuItem(value: 'delete', child: Text('删除订阅')),
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'edit', child: Text('编辑订阅')),
+                      const PopupMenuItem(value: 'ignore', child: Text('忽略当前版本')),
+                      PopupMenuItem(
+                        value: 'repo',
+                        enabled: sub.repoUrl.isNotEmpty,
+                        child: const Text('访问项目'),
+                      ),
+                      const PopupMenuItem(value: 'delete', child: Text('删除订阅')),
                     ],
                   ),
                 ),
@@ -163,7 +175,7 @@ class AppCard extends StatelessWidget {
           if (task != null)
             _taskActions(task!)
           else
-            _actions(context, hasUrl, url, sub.repoUrl),
+            _actions(context, hasUrl, url),
         ],
       ),
     );
@@ -182,8 +194,8 @@ class AppCard extends StatelessWidget {
       primaryAction = onPauseTask;
     } else if (completed) {
       icon = Icons.download;
-      label = '重新下载';
-      primaryAction = onDownload;
+      label = sending ? '发送中…' : '重新下载';
+      primaryAction = sending ? null : onDownload;
     } else {
       icon = Icons.play_arrow;
       label = task.status == DownloadStatus.paused ? '继续' : '开始';
@@ -194,7 +206,13 @@ class AppCard extends StatelessWidget {
         Expanded(
           child: ElevatedButton.icon(
             onPressed: primaryAction,
-            icon: Icon(icon, size: 14),
+            icon: completed && sending
+                ? const SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(icon, size: 14),
             label: Text(label, style: const TextStyle(fontSize: 12)),
             style: ElevatedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -342,14 +360,21 @@ class AppCard extends StatelessWidget {
     );
   }
 
-  Widget _actions(BuildContext context, bool hasUrl, String? url, String repoUrl) {
+  Widget _actions(BuildContext context, bool hasUrl, String? url) {
     return Row(
       children: [
         Expanded(
           child: ElevatedButton.icon(
-            onPressed: hasUrl ? onDownload : null,
-            icon: const Icon(Icons.download, size: 14),
-            label: const Text('下载', style: TextStyle(fontSize: 12)),
+            onPressed: hasUrl && !sending ? onDownload : null,
+            icon: sending
+                ? const SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.download, size: 14),
+            label: Text(sending ? '发送中…' : '下载',
+                style: const TextStyle(fontSize: 12)),
             style: ElevatedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 6),
               minimumSize: const Size(0, 30),
@@ -369,14 +394,6 @@ class AppCard extends StatelessWidget {
           tooltip: '打开 Release',
           onPressed: hasUrl && url != null ? () => _open(url) : null,
           icon: const Icon(Icons.open_in_new, size: 15),
-          visualDensity: VisualDensity.compact,
-          padding: const EdgeInsets.all(4),
-          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-        ),
-        IconButton(
-          tooltip: '访问项目',
-          onPressed: repoUrl.isNotEmpty ? () => _open(repoUrl) : null,
-          icon: const Icon(Icons.code, size: 15),
           visualDensity: VisualDensity.compact,
           padding: const EdgeInsets.all(4),
           constraints: const BoxConstraints(minWidth: 30, minHeight: 30),

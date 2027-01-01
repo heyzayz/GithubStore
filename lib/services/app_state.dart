@@ -62,6 +62,7 @@ class AppState extends ChangeNotifier {
   Timer? _taskPollTimer;
   bool _tasksPolling = false;
   Future<void>? _refreshingTasks;
+  final Set<String> _sendingIds = {};
   final Set<String> _updateBaseline = {};
   bool _firstRefresh = true;
 
@@ -653,6 +654,11 @@ class AppState extends ChangeNotifier {
   Future<String?> sendToDownloader(Subscription sub) async {
     final cfgError = downloaderConfigError;
     if (cfgError != null) return cfgError;
+    // 防止重复点击：同一订阅正在查询 Release / 发送到下载器时，忽略后续点击。
+    if (_sendingIds.contains(sub.id)) return null;
+    _sendingIds.add(sub.id);
+    notifyListeners();
+    try {
     final current = _subscriptions.firstWhere(
       (e) => e.id == sub.id,
       orElse: () => sub,
@@ -725,7 +731,14 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       return '发送失败：$e';
     }
+    } finally {
+      _sendingIds.remove(sub.id);
+      notifyListeners();
+    }
   }
+
+  /// 该订阅是否正在查询 Release / 发送下载（用于禁用按钮并显示「发送中…」）。
+  bool isSending(String id) => _sendingIds.contains(id);
 
   /// 拉取 Ghost Downloader 任务列表，并回填已完成任务的下载基线。
   /// 后台静默刷新，不触发按钮置灰/闪烁；并发调用共享同一次请求。

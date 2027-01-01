@@ -341,6 +341,7 @@ class _HomePageState extends State<HomePage> {
     final card = AppCard(
       sub: sub,
       task: task,
+      sending: state.isSending(sub.id),
       onEdit: () => _openEdit(context, state, sub),
       onDelete: () => state.removeSubscription(sub.id),
       onDownload: () => _sendDownload(context, state, sub),
