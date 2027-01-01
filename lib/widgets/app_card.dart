@@ -53,53 +53,61 @@ class AppCard extends StatelessWidget {
       padding: const EdgeInsets.all(8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: MainAxisSize.max,
         children: [
-          Row(
-            children: [
-              if (showDot) ...[
-                const _RedDot(size: 9),
-                const SizedBox(width: 6),
-              ],
-              CircleAvatar(
-                radius: 12,
-                backgroundColor: AppTheme.primary.withOpacity(0.12),
-                child: Text(
-                  sub.owner.isNotEmpty ? sub.owner[0].toUpperCase() : '?',
-                  style: const TextStyle(
-                    color: AppTheme.primary,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 11,
+          SizedBox(
+            height: 26,
+            child: Row(
+              children: [
+                if (showDot) ...[
+                  const _RedDot(size: 9),
+                  const SizedBox(width: 6),
+                ],
+                CircleAvatar(
+                  radius: 12,
+                  backgroundColor: AppTheme.primary.withOpacity(0.12),
+                  child: Text(
+                    sub.owner.isNotEmpty ? sub.owner[0].toUpperCase() : '?',
+                    style: const TextStyle(
+                      color: AppTheme.primary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 11,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  sub.repo,
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    sub.repo,
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-              PopupMenuButton<String>(
-                padding: EdgeInsets.zero,
-                tooltip: '更多操作',
-                icon: const Icon(Icons.more_horiz,
-                    size: 16, color: AppTheme.textSecondary),
-                onSelected: (v) {
-                  if (v == 'edit') onEdit();
-                  if (v == 'delete') onDelete();
-                  if (v == 'ignore') onIgnore();
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'edit', child: Text('编辑订阅')),
-                  PopupMenuItem(value: 'ignore', child: Text('忽略当前版本')),
-                  PopupMenuItem(value: 'delete', child: Text('删除订阅')),
-                ],
-              ),
-            ],
+                SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: PopupMenuButton<String>(
+                    padding: EdgeInsets.zero,
+                    tooltip: '更多操作',
+                    iconSize: 16,
+                    icon: const Icon(Icons.more_horiz,
+                        size: 16, color: AppTheme.textSecondary),
+                    onSelected: (v) {
+                      if (v == 'edit') onEdit();
+                      if (v == 'delete') onDelete();
+                      if (v == 'ignore') onIgnore();
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'edit', child: Text('编辑订阅')),
+                      PopupMenuItem(value: 'ignore', child: Text('忽略当前版本')),
+                      PopupMenuItem(value: 'delete', child: Text('删除订阅')),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 8),
           Row(
@@ -138,7 +146,8 @@ class AppCard extends StatelessWidget {
             const SizedBox(height: 6),
             _progressBlock(task!),
           ],
-          const SizedBox(height: 8),
+          // 下载按钮固定在卡片底部，数据区域保持在上方。
+          const Spacer(),
           _actions(context, hasUrl, url, sub.repoUrl),
         ],
       ),

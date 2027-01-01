@@ -246,13 +246,6 @@ class AppState extends ChangeNotifier {
   bool get hasActiveTasks =>
       _tasks.any((t) => t.status == DownloadStatus.active);
 
-  /// 正在进行中的任务（下载中 / 已暂停），用于主页进度展示。
-  List<DownloadTask> get ongoingTasks => _tasks
-      .where((t) =>
-          t.status == DownloadStatus.active ||
-          t.status == DownloadStatus.paused)
-      .toList();
-
   /// 订阅最近一次发送的下载任务（若仍在任务列表中）。
   DownloadTask? taskOf(Subscription sub) {
     final id = sub.sentTaskId;
