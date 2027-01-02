@@ -15,6 +15,15 @@ enum PostAction {
 
   /// 打开下载所在目录。
   openFolder,
+
+  /// 将 zip 压缩包整体解压到目标目录（单层顶层文件夹会自动去掉，避免多余嵌套）。
+  extractAll,
+
+  /// 将压缩包内唯一的 exe 解压到目标目录（保留原文件名）。
+  extractExe,
+
+  /// 将压缩包内唯一的 exe 解压到指定文件路径（可自动改名为目标文件名）。
+  extractExeToPath,
 }
 
 extension PostActionX on PostAction {
@@ -23,12 +32,18 @@ extension PostActionX on PostAction {
         PostAction.run => 'run',
         PostAction.move => 'move',
         PostAction.openFolder => 'openFolder',
+        PostAction.extractAll => 'extractAll',
+        PostAction.extractExe => 'extractExe',
+        PostAction.extractExeToPath => 'extractExeToPath',
       };
 
   static PostAction fromId(String? value) => switch (value) {
         'run' => PostAction.run,
         'move' => PostAction.move,
         'openFolder' => PostAction.openFolder,
+        'extractAll' => PostAction.extractAll,
+        'extractExe' => PostAction.extractExe,
+        'extractExeToPath' => PostAction.extractExeToPath,
         _ => PostAction.none,
       };
 }
@@ -58,7 +73,8 @@ class Subscription {
   /// 下载完成后的动作。
   final PostAction postAction;
 
-  /// 动作选为「移动」时的目标目录。
+  /// 后续动作的目标路径：移动动作的目标目录 / 完整文件路径，
+  /// 或 zip 解压动作的目标目录 / 完整 exe 文件路径。
   final String moveDir;
 
   /// 运行程序时附加的命令行参数，例如 `/S /R`。

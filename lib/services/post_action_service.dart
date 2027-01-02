@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
+
 import '../models/download_task.dart';
 import '../models/subscription.dart';
 
@@ -28,7 +30,15 @@ class PostActionService {
           return await _run(task, sub.runArgs);
         case PostAction.move:
           return await _killAndMove(sub, task);
+        case PostAction.extractAll:
+          return await _extractAll(sub, task);
+        case PostAction.extractExe:
+          return await _extractExe(sub, task, toPath: false);
+        case PostAction.extractExeToPath:
+          return await _extractExe(sub, task, toPath: true);
       }
+    } on _PostActionError catch (e) {
+      return PostActionResult(e.message, ok: false);
     } on FileSystemException catch (e) {
       return PostActionResult('操作文件失败：${_reason(e)}', ok: false);
     } catch (e) {
@@ -150,6 +160,192 @@ class PostActionService {
     return PostActionResult(
       isFileTarget ? '已替换为 $target 并运行' : '已移动到 $target 并运行',
     );
+  }
+
+  // ---------------- zip 解压动作 ----------------
+
+  String _cleanPath(String raw) => raw.trim().replaceAll('"', '').trim();
+
+  Archive _loadZip(DownloadTask task) {
+    final src = task.fullPath;
+    if (src == null || !File(src).existsSync()) {
+      throw const _PostActionError('找不到已下载的压缩包，无法解压');
+    }
+    if (!src.toLowerCase().endsWith('.zip')) {
+      final name = src.split(RegExp(r'[/\\]')).last;
+      throw _PostActionError('仅支持 .zip 压缩包，当前文件：$name');
+    }
+    final List<int> bytes;
+    try {
+      bytes = File(src).readAsBytesSync();
+    } on FileSystemException catch (e) {
+      throw _PostActionError('读取压缩包失败：${_reason(e)}');
+    }
+    try {
+      return ZipDecoder().decodeBytes(bytes, verify: true);
+    } catch (e) {
+      throw _PostActionError('解压失败：压缩包损坏或格式不支持（$e）');
+    }
+  }
+
+  /// 规范化并校验 zip 内条目的相对路径，拒绝绝对路径与 `..`（防止 Zip Slip 越权写入）。
+  List<String>? _safeEntryParts(String raw) {
+    final norm = raw.replaceAll('\\', '/');
+    if (norm.startsWith('/') || RegExp(r'^[A-Za-z]:').hasMatch(norm)) {
+      throw _PostActionError('压缩包内包含非法路径：$raw');
+    }
+    final parts =
+        norm.split('/').where((s) => s.isNotEmpty && s != '.').toList();
+    if (parts.any((s) => s == '..')) {
+      throw _PostActionError('压缩包内包含非法路径：$raw');
+    }
+    return parts.isEmpty ? null : parts;
+  }
+
+  bool _isJunkEntry(List<String> parts) {
+    final first = parts.first;
+    final last = parts.last;
+    return first == '__MACOSX' || last == '.DS_Store' || last == 'Thumbs.db';
+  }
+
+  /// 将 zip 整体解压到目录。若压缩包内所有文件都位于同一个顶层文件夹下，
+  /// 自动去掉该层，避免目标目录里再多嵌套一层文件夹。
+  Future<PostActionResult> _extractAll(Subscription sub, DownloadTask task) async {
+    final targetDir = _cleanPath(sub.moveDir);
+    if (targetDir.isEmpty) {
+      throw const _PostActionError('未设置解压目标目录');
+    }
+    if (File(targetDir).existsSync()) {
+      throw _PostActionError('解压目标必须是目录，不能是文件：$targetDir');
+    }
+    final archive = _loadZip(task);
+    final entries = <_ZipEntry>[];
+    for (final f in archive.files) {
+      if (!f.isFile) continue;
+      final parts = _safeEntryParts(f.name);
+      if (parts == null || _isJunkEntry(parts)) continue;
+      entries.add(_ZipEntry(f, parts));
+    }
+    if (entries.isEmpty) {
+      throw const _PostActionError('压缩包内没有可解压的文件');
+    }
+
+    final firstSegs =
+        entries.map((e) => e.parts.first.toLowerCase()).toSet();
+    final stripRoot =
+        firstSegs.length == 1 && entries.every((e) => e.parts.length >= 2);
+    final sep = Platform.pathSeparator;
+    final dir = Directory(targetDir);
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+
+    var count = 0;
+    for (final e in entries) {
+      final parts = stripRoot ? e.parts.sublist(1) : e.parts;
+      if (parts.isEmpty) continue;
+      final dest = File([dir.path, ...parts].join(sep));
+      if (!dest.parent.existsSync()) {
+        dest.parent.createSync(recursive: true);
+      }
+      final data = e.file.readBytes();
+      if (data == null) {
+        throw _PostActionError('解压失败：无法读取 ${e.file.name}');
+      }
+      dest.writeAsBytesSync(data, flush: true);
+      count++;
+    }
+    final rootNote =
+        stripRoot ? '（已自动去掉顶层文件夹 ${entries.first.parts.first}）' : '';
+    return PostActionResult('已解压 $count 个文件到 $targetDir$rootNote');
+  }
+
+  /// 提取压缩包内唯一的 exe：
+  /// - [toPath] 为 false：解压到目标目录，保留原文件名；
+  /// - [toPath] 为 true：目标填完整文件路径时自动改名为目标文件名并覆盖旧文件，
+  ///   填目录时则解压到该目录下保留原文件名。
+  Future<PostActionResult> _extractExe(Subscription sub, DownloadTask task,
+      {required bool toPath}) async {
+    final targetRaw = _cleanPath(sub.moveDir);
+    if (targetRaw.isEmpty) {
+      throw _PostActionError(toPath ? '未设置解压目标文件路径' : '未设置解压目标目录');
+    }
+    final archive = _loadZip(task);
+    final exes = <_ZipEntry>[];
+    for (final f in archive.files) {
+      if (!f.isFile) continue;
+      final parts = _safeEntryParts(f.name);
+      if (parts == null || _isJunkEntry(parts)) continue;
+      if (parts.last.toLowerCase().endsWith('.exe')) {
+        exes.add(_ZipEntry(f, parts));
+      }
+    }
+    if (exes.isEmpty) {
+      throw const _PostActionError('压缩包内没有找到 .exe 文件');
+    }
+    if (exes.length > 1) {
+      final names = exes.map((e) => e.parts.last).join('、');
+      throw _PostActionError('压缩包内存在多个 .exe，无法确定要提取哪一个：$names');
+    }
+    final entry = exes.single;
+    final originalName = entry.parts.last;
+    final data = entry.file.readBytes();
+    if (data == null) {
+      throw _PostActionError('解压失败：无法读取 ${entry.file.name}');
+    }
+
+    final String destPath;
+    if (toPath) {
+      final resolved = _resolveTarget(targetRaw, originalName);
+      if (resolved == null) {
+        throw const _PostActionError('解压目标路径无效');
+      }
+      destPath = resolved.targetPath;
+    } else {
+      if (File(targetRaw).existsSync()) {
+        throw _PostActionError(
+            '解压目标必须是目录，不能是文件：$targetRaw；如需指定文件名请选择「提取压缩包内单个 exe 到指定路径」');
+      }
+      final normalized = targetRaw.replaceAll(RegExp(r'[/\\]+$'), '');
+      destPath = '$normalized${Platform.pathSeparator}$originalName';
+    }
+
+    final dest = File(destPath);
+    try {
+      final parent = Directory(dest.parent.path);
+      if (!parent.existsSync()) parent.createSync(recursive: true);
+    } on FileSystemException catch (e) {
+      return PostActionResult('创建目标目录失败：${dest.parent.path}（${_reason(e)}）',
+          ok: false);
+    }
+
+    try {
+      if (dest.existsSync()) {
+        await _killByName(dest.basename);
+        if (!_sameFileName(dest.basename, originalName)) {
+          await _killByName(originalName);
+        }
+        if (!await _deleteWithRetry(dest)) {
+          final backup = '${dest.path}.old.${DateTime.now().millisecondsSinceEpoch}';
+          try {
+            dest.renameSync(backup);
+          } on FileSystemException catch (e) {
+            return PostActionResult(
+              '提取失败：目标文件 $destPath 正被占用，无法覆盖（${_reason(e)}）。请先关闭正在运行的旧版本程序后重试。',
+              ok: false,
+            );
+          }
+          _deleteQuietly(backup);
+        }
+      }
+      dest.writeAsBytesSync(data, flush: true);
+    } on FileSystemException catch (e) {
+      return PostActionResult('提取到 $destPath 失败（${_reason(e)}）', ok: false);
+    }
+
+    final destName = dest.basename;
+    if (!_sameFileName(destName, originalName)) {
+      return PostActionResult('已提取 $originalName 并改名为 $destName：$destPath');
+    }
+    return PostActionResult('已提取 $originalName 到 $destPath');
   }
 
   /// 解析移动目标：
@@ -364,6 +560,18 @@ class _ResolvedTarget {
   final String targetPath;
   final bool isFile;
   const _ResolvedTarget(this.targetPath, {required this.isFile});
+}
+
+/// 后续动作中可直接展示给用户的业务错误。
+class _PostActionError implements Exception {
+  final String message;
+  const _PostActionError(this.message);
+}
+
+class _ZipEntry {
+  final ArchiveFile file;
+  final List<String> parts;
+  const _ZipEntry(this.file, this.parts);
 }
 
 /// 卸载注册表项的精简信息。

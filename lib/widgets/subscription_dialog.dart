@@ -34,6 +34,7 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
   Timer? _debounce;
   bool _previewing = false;
   String? _urlError;
+  String? _targetError;
   String? _selectedName;
   String? _currentVersion;
   List<String> _candidates = [];
@@ -48,7 +49,16 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
     PostAction.run: '下载完成后直接运行',
     PostAction.move: '移动到指定目录 / 文件路径并运行（覆盖前结束占用进程）',
     PostAction.openFolder: '打开下载目录',
+    PostAction.extractAll: '解压 zip 全部内容到目录（不嵌套文件夹）',
+    PostAction.extractExe: '提取压缩包内单个 exe 到目录',
+    PostAction.extractExeToPath: '提取压缩包内单个 exe 到指定路径（可自动改名）',
   };
+
+  bool get _needsTarget =>
+      _action == PostAction.move ||
+      _action == PostAction.extractAll ||
+      _action == PostAction.extractExe ||
+      _action == PostAction.extractExeToPath;
 
   @override
   void initState() {
@@ -176,22 +186,35 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
               const SizedBox(height: 8),
               DropdownButtonFormField<PostAction>(
                 initialValue: _action,
+                isExpanded: true,
                 decoration: const InputDecoration(isDense: true),
                 items: _actionOptions.entries
-                    .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                    .map((e) => DropdownMenuItem(
+                          value: e.key,
+                          child: Text(e.value,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ))
                     .toList(),
-                onChanged: (v) => setState(() => _action = v ?? PostAction.none),
+                onChanged: (v) => setState(() {
+                  _action = v ?? PostAction.none;
+                  _targetError = null;
+                }),
               ),
-              if (_action == PostAction.move) ...[
+              if (_needsTarget) ...[
                 const SizedBox(height: 14),
                 TextField(
                   controller: _moveDirCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '移动目标目录 / 完整文件路径',
-                    hintText: r'目录如 D:\Software\App（保留原文件名）；'
-                        r'文件如 D:\Software\App\App.exe（直接替换该文件）',
-                    helperText: '填目录：移动到该目录下；填完整文件路径：直接替换该路径的文件',
-                    helperMaxLines: 2,
+                  onChanged: (_) {
+                    if (_targetError != null) {
+                      setState(() => _targetError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: _targetLabel,
+                    hintText: _targetHint,
+                    helperText: _targetHelper,
+                    helperMaxLines: 3,
+                    errorText: _targetError,
                   ),
                 ),
               ],
@@ -252,6 +275,31 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
       ],
     );
   }
+
+  String get _targetLabel => switch (_action) {
+        PostAction.extractAll => '解压目标目录',
+        PostAction.extractExe => '解压目标目录',
+        PostAction.extractExeToPath => '解压目标文件路径（可自动改名）',
+        _ => '移动目标目录 / 完整文件路径',
+      };
+
+  String get _targetHint => switch (_action) {
+        PostAction.extractAll => r'目录如 D:\Software\App',
+        PostAction.extractExe => r'目录如 D:\Software\App',
+        PostAction.extractExeToPath => r'例如 D:\Software\App\App.exe',
+        _ => r'目录如 D:\Software\App（保留原文件名）；'
+            r'文件如 D:\Software\App\App.exe（直接替换该文件）',
+      };
+
+  String get _targetHelper => switch (_action) {
+        PostAction.extractAll =>
+          '把 zip 内全部文件解压到该目录；若压缩包只有一个顶层文件夹会自动去掉该层，避免多嵌套文件夹',
+        PostAction.extractExe =>
+          '要求压缩包内恰好有一个 .exe，直接解压到该目录并保留原文件名（不保留压缩包内的子文件夹）',
+        PostAction.extractExeToPath =>
+          '要求压缩包内恰好有一个 .exe；填完整文件路径时会自动改名为该文件名并覆盖旧文件（覆盖前结束占用进程），父目录不存在会自动创建',
+        _ => '填目录：移动到该目录下；填完整文件路径：直接替换该路径的文件',
+      };
 
   /// 文件名匹配模板上方的语法提示：{version} 变量含义与支持的匹配方式。
   Widget _patternHelp() {
@@ -472,6 +520,11 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
       return;
     }
     setState(() => _urlError = null);
+    if (_needsTarget && _moveDirCtrl.text.trim().isEmpty) {
+      setState(() => _targetError = '请填写目标目录 / 路径');
+      return;
+    }
+    setState(() => _targetError = null);
 
     // 如果链接 / 模板 / 通道在预览之后又被改过（例如改完模板没等刷新就点按钮），
     // 让保存后的查询按新条件重新匹配。
